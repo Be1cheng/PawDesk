@@ -1,0 +1,115 @@
+{
+  "name": "paw-desk",
+  "productName": "PawDesk",
+  "version": "1.0.0",
+  "description": "A playful desktop pet cat that types along with your keyboard and mouse. 一只陪你敲键盘的桌面猫。",
+  "main": "src/main/main.js",
+  "author": "Be1cheng",
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/Be1cheng/PawDesk",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Be1cheng/PawDesk.git"
+  },
+  "keywords": [
+    "desktop-pet",
+    "electron",
+    "cat",
+    "bongo",
+    "keyboard",
+    "桌宠"
+  ],
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "check": "node scripts/check.js",
+    "dist": "electron-builder --win --x64",
+    "dist:dir": "electron-builder --win --x64 --dir",
+    "postinstall": "node node_modules/electron/install.js",
+    "sprites": "python scripts/build_sprites.py siamese"
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.be1cheng.pawdesk",
+    "productName": "PawDesk",
+    "copyright": "Copyright (C) 2026 Be1cheng",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "!src/renderer/preview.html",
+      "assets/**/*",
+      "!assets/cats/*/rig.json",
+      "LICENSE",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/uiohook-napi/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "files": [
+        "src/**/*",
+        "!src/renderer/preview.html",
+        "assets/**/*",
+        "!assets/cats/*/rig.json",
+        "LICENSE",
+        "package.json",
+        "!node_modules/uiohook-napi/prebuilds/{darwin-*,linux-*,win32-arm64}/**",
+        "!node_modules/uiohook-napi/{src,libuiohook}/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "license": "LICENSE",
+      "artifactName": "PawDesk-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "PawDesk-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.entertainment"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage"
+      ]
+    },
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "compression": "maximum"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

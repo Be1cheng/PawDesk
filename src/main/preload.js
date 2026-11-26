@@ -1,0 +1,12 @@
+/* PawDesk - preload bridge (only a small whitelist of channels is exposed) */
+const { contextBridge, ipcRenderer } = require('electron');
+
+const ON = ['cursor', 'input', 'settings', 'act', 'held', 'feed', 'visible', 'menu-open'];
+const SEND = ['set-ignore', 'drag-start', 'scale-step', 'context-menu', 'menu-ready', 'menu-setting', 'menu-action'];
+const INVOKE = ['drag-end', 'get-stats', 'get-settings'];
+
+contextBridge.exposeInMainWorld('paw', {
+  on(ch, cb) { if (ON.includes(ch)) ipcRenderer.on(ch, (_e, d) => cb(d)); },
+  send(ch, d) { if (SEND.includes(ch)) ipcRenderer.send(ch, d); },
+  invoke(ch, d) { return INVOKE.includes(ch) ? ipcRenderer.invoke(ch, d) : Promise.reject(new Error('blocked')); },
+});

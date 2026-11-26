@@ -1,0 +1,24 @@
+{
+ "scale": 1.0,
+ "pawHeight": 80,
+ "head": {
+  "type": "ellipse",
+  "cx": 480,
+  "cy": 290,
+  "rx": 330,
+  "ry": 285,
+  "feather": 16
+ },
+ "faces": [
+  "base",
+  "blink",
+  "happy",
+  "pout",
+  "meow",
+  "blep",
+  "yawn",
+  "squish",
+  "catch"
+ ],
+ "pupilR": 0.5
+}

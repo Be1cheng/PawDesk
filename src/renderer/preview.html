@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>PawDesk Preview / Test Harness</title>
+  <style>
+    body { margin: 0; font: 13px "Segoe UI", "Microsoft YaHei UI", sans-serif; background: linear-gradient(135deg, #6b7a8f, #b8c2cc 60%, #d9d4c7); min-height: 100vh; }
+    #stage { position: relative; width: 360px; height: 340px; margin: 16px; display: inline-block; vertical-align: top; }
+    #stage.dark { background: #20242c; }
+    #c { width: 100%; height: 100%; }
+    #panel { display: inline-block; vertical-align: top; margin: 16px; padding: 12px; background: rgba(255,255,255,0.85); border-radius: 10px; width: 330px; }
+    #panel button, #panel select { margin: 2px; }
+    #panel h4 { margin: 8px 0 4px; }
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="c"></canvas></div>
+  <div id="panel">
+    <h4>Skin / Theme</h4>
+    <select id="skin"><option>siamese</option></select>
+    <select id="kb"><option>latte</option><option>breathe</option><option>rgb</option><option>reactive</option><option>retro</option><option>sakura</option></select>
+    <select id="scale"><option value="1">100%</option><option value="0.5">50%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+    <label><input type="checkbox" id="dark" /> dark bg</label>
+    <h4>Actions</h4>
+    <button data-a="type">type "hello"</button>
+    <button data-a="combo">Ctrl+C</button>
+    <button data-a="fever">fever burst</button>
+    <button data-a="click">mouse click</button>
+    <button data-a="head">click head</button>
+    <button data-a="body">click body</button>
+    <button data-a="feed">feed</button>
+    <button data-a="drowsy">drowsy</button>
+    <button data-a="sleep">sleep</button>
+    <button data-a="wake">wake</button>
+    <button data-a="held">hold</button>
+    <button data-a="drop">drop</button>
+    <button data-a="dizzy">dizzy</button>
+    <button data-a="pet">pet</button>
+    <button data-a="greet">greet</button>
+    <button data-a="water">water</button>
+    <button data-a="stretch">stretch</button>
+    <button data-a="bye">bye</button>
+    <button data-a="spin">double-click head</button>
+    <button data-a="hiss">hiss</button>
+    <button data-a="huh">huh</button>
+    <button data-a="tongue">bleh</button>
+    <button data-a="smash">smash</button>
+    <button data-a="pop">pop mode</button>
+    <button data-a="loaf">loaf</button>
+    <button data-a="groom">groom</button>
+    <button data-a="moyu">moyu</button>
+    <button data-a="hunt">hunt</button>
+    <button data-a="soul">soul</button>
+    <button data-a="tired">tired</button>
+    <button data-a="freeze">freeze</button>
+    <p>Move the mouse over the page: the cat follows the cursor.</p>
+  </div>
+  <script>
+    // Mock of the preload bridge so the renderer runs in a normal browser.
+    (function () {
+      const handlers = {};
+      window.paw = {
+        on(ch, cb) { (handlers[ch] = handlers[ch] || []).push(cb); },
+        send(ch, d) { if (ch === 'scale-step') console.log('scale-step', d); },
+        invoke(ch) { return Promise.resolve(ch === 'get-settings' ? null : false); },
+        emit(ch, d) { (handlers[ch] || []).forEach((f) => f(d)); },
+      };
+    })();
+  </script>
+  <script src="../shared/i18n.js"></script>
+  <script src="keyboard.js"></script>
+  <script src="props.js"></script>
+  <script src="scene.js"></script>
+  <script src="../../assets/cats/rigs.js"></script>
+  <script src="sprite.js"></script>
+  <script src="fx.js"></script>
+  <script src="audio.js"></script>
+  <script src="app.js"></script>
+  <script>
+    const stage = document.getElementById('stage');
+    const s = { skin: 'siamese', kbTheme: 'latte', soundMeow: false, soundKeys: false, volume: 0.5, lang: 'zh', showKeycaps: true, outline: true, showMouse: true };
+    const push = () => paw.emit('settings', { ...s });
+    document.getElementById('skin').onchange = (e) => { s.skin = e.target.value; push(); };
+    document.getElementById('kb').onchange = (e) => { s.kbTheme = e.target.value; push(); };
+    document.getElementById('scale').onchange = (e) => { const v = +e.target.value; stage.style.width = 360 * v + "px"; stage.style.height = 340 * v + "px"; window.innerWidthOverride = 340 * v; window.dispatchEvent(new Event('resize')); };
+    document.getElementById('dark').onchange = (e) => stage.classList.toggle('dark', e.target.checked);
+    // the renderer sizes itself from window.innerWidth; in the harness size from the stage
+    Object.defineProperty(window, 'innerWidth', { get: () => stage.clientWidth });
+    Object.defineProperty(window, 'innerHeight', { get: () => stage.clientHeight });
+    window.dispatchEvent(new Event('resize'));
+    push();
+    document.addEventListener('mousemove', (e) => {
+      const r = stage.getBoundingClientRect(); const k = r.width / 360;
+      paw.emit('cursor', { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k });
+    });
+    const P = window.__paw;
+    const key = (n, d = 0) => setTimeout(() => { paw.emit('input', { t: 'kd', name: n }); setTimeout(() => paw.emit('input', { t: 'ku', name: n }), 70); }, d);
+    const A = {
+      type: () => ['H', 'E', 'L', 'L', 'O'].forEach((k, i) => key(k, i * 140)),
+      combo: () => { paw.emit('input', { t: 'kd', name: 'Ctrl' }); key('C', 80); setTimeout(() => paw.emit('input', { t: 'ku', name: 'Ctrl' }), 300); },
+      fever: () => { const ks = 'QWERTYUIOPASDFGHJKLZXCVBNM'; P.setKpm(400); for (let i = 0; i < 40; i++) key(ks[i % 26], i * 60); },
+      click: () => { paw.emit('input', { t: 'md', b: 1 }); },
+      head: () => P.clickAt('head'), body: () => P.clickAt('body'), feed: () => P.feed(),
+      drowsy: () => P.setIdle(60), sleep: () => P.setIdle(200), wake: () => key('Space'),
+      held: () => paw.emit('held', true), drop: () => paw.emit('held', false),
+      dizzy: () => { for (let i = 0; i < 80; i++) { const a = i / 80 * Math.PI * 8; paw.emit('cursor', { x: 166 + Math.cos(a) * 90, y: 116 + Math.sin(a) * 90 }); } },
+      pet: () => { let i = 0; const iv = setInterval(() => { paw.emit('cursor', { x: 160 + Math.sin(i / 2) * 30, y: 95 }); if (++i > 60) clearInterval(iv); }, 30); },
+      loaf: () => P.loaf(), groom: () => P.groom(), moyu: () => P.moyu(), hunt: () => P.hunt(), soul: () => P.soul(), tired: () => P.setTired(1),
+      greet: () => P.greet(), water: () => P.water(), stretch: () => P.soul(), bye: () => P.bye(), spin: () => P.clickAt('head') || P.clickAt('head'),
+      hiss: () => { for (let i = 0; i < 5; i++) P.clickAt('body'); }, huh: () => { for (let i = 0; i < 7; i++) key('Backspace', i * 60); },
+      tongue: () => { P.T.tongue = performance.now() / 1000 + 2; },
+      smash: () => { 'ASDFGHJKL'.split('').forEach((k) => key(k, 0)); },
+      pop: () => { s.popMode = !s.popMode; push(); A.type(); },
+      freeze: () => { window.__freeze = !window.__freeze; },
+    };
+    document.querySelectorAll('[data-a]').forEach((b) => b.onclick = () => A[b.dataset.a]());
+    window.__A = A;
+  </script>
+</body>
+</html>

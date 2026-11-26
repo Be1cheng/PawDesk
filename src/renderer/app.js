@@ -1,0 +1,726 @@
+/* PawDesk - renderer app: state machine, animation & input.
+ * Design rules: no text, no over-the-top motion. Real cat body language
+ * (paws resting on the keys, slow blinks, lip licks, pounce wiggles) plus popular
+ * meme moments, all shown purely through animation.
+ * SPDX-License-Identifier: GPL-3.0-only */
+(function () {
+  const S = window.PawScene, KB = window.PawKeyboard, A = window.PawAudio;
+  const paw = window.paw; // bridge from preload (or the mock in preview.html)
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const fx = new window.PawFX();
+
+  let settings = { scale: 1, skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, volume: 0.6, lang: 'zh' };
+
+  /* ------------------------------------------------------------ state */
+  // home position: paws resting on the keys (around F and J)
+  // home position: where the paws rest in the art itself (on the keyboard's second row)
+  const restPaw = (side, fb) => (window.PawSprite && window.PawSprite.restPaw(settings.skin, S.rig(st), side, '../../')) || fb;
+  const restL = () => restPaw('l', S.keyPoint(0.36, 0.2));
+  const restR = () => restPaw('r', S.keyPoint(0.55, 0.2));
+  const mkPaw = (p) => ({ x: p.x, y: p.y, vx: 0, vy: 0, tx: p.x, ty: p.y, z: 0, vz: 0, press: 0, lastHit: -9, strike: null, held: false, beans: false });
+  const st = {
+    t: 0, look: { x: 0, y: 0 }, eye: { x: 0, y: 0 }, blink: 0, lid: 0, happy: 0, surprise: 0, dizzy: 0, mouth: 0,
+    dilate: 0.2, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
+    tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, bob: 0, spin: 0, spinPhase: 0,
+    jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
+    paws: [mkPaw(S.keyPoint(0.36, 0.2)), mkPaw(S.keyPoint(0.55, 0.2))],
+    mouse: { ox: 0, oy: 0, l: 0, r: 0, wheel: 0, x: S.MOUSE.x, y: S.MOUSE.y, gripped: false },
+    hand: { ox: 0, oy: 0 }, // where the cat WANTS to move the mouse (from the real cursor's motion)
+    keyHeat: {}, keysDown: {}, showMouse: true,
+  };
+  const cursor = { x: 170, y: 120, moved: 0, speed: 0, lastT: 0 };
+  const now = () => performance.now() / 1000;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const T = { squish: 0, blep: 0, relax: 0, wiggle: 0, tilt: 0, happy: 0, dizzy: 0, surprise: 0, eat: 0, meow: 0, hiss: 0, huh: 0, cry: 0, spin: 0, wave: 0, stretch: 0, tongue: 0, pop: 0, shock: 0, groom: 0, slowBlink: 0, soul: 0, pat: 0 };
+  const on = (k) => now() < T[k];
+
+  let lastInput = now();
+  let lastMouseUse = -9;
+  let nextBlink = 2, blinkT = -1;
+  let nextIdle = 6;
+  let yawnT = -1;
+  let petAccum = 0, lastHeart = 0, purring = false;
+  let spinAcc = 0, lastAngle = null;
+  let kpm = 0, lastKeyT = -9, lastSteam = 0, lastSweat = 0;
+  let streakStart = 0, tiredOverride = null;
+  let hunt = 0, huntPhase = 0, huntT = 0, huntCool = 0, huntTarget = 0;
+  let slowBlinkCool = 0;
+  let moyuShown = false;
+  let maodieCool = 0;
+  // keys physically held right now: name -> time it went down (memory only)
+  const heldKeys = new Map();
+  const recentKeys = [], backspaces = [], pokes = [];
+  let wasSleeping = false;
+  let hover = null, ignoring = true;
+  let pointerDown = null, lastClickT = -9, noClickUntil = 0;
+  const prune = (arr, win) => { const t = now(); while (arr.length && t - arr[0] > win) arr.shift(); };
+  const head = () => S.rig(st);
+  const GRIP = 9; // the paw holds the mouse this far behind its center (on the palm rest)
+  const MOUSE_HOLD = 1.6; // seconds the paw stays on the mouse after the last mouse activity
+  const mouseInUse = (t = now()) => settings.showMouse && t - lastMouseUse < MOUSE_HOLD;
+
+  /* ------------------------------------------------------------ reactions */
+  function startle() { T.surprise = now() + 0.7; st.jumpV = -90; A.meow('short'); }
+  function wake(byKey) {
+    const was = st.sleeping;
+    lastInput = now();
+    if (was && byKey) startle();
+  }
+  function hiss() {
+    T.hiss = now() + 1.8; pokes.length = 0;
+    if (settings.skin === 'maodie') { // the meme cat really hisses
+      fx.emit('vein', 52, -54, { follow: true, vx: 0, vy: 0, size: 11, life: 1.1 });
+      A.hiss();
+    } else { // the siamese just pouts: a little huff of air and a sulky mew
+      fx.emit('puff', 58, -6, { follow: true, vx: 18, vy: -6, size: 4, life: 0.7 });
+      fx.emit('puff', -58, -6, { follow: true, vx: -18, vy: -6, size: 4, life: 0.7 });
+      A.meow('short');
+    }
+  }
+  function huh() {
+    T.huh = now() + 2; backspaces.length = 0;
+    fx.emit('question', 60, -72, { follow: true, vx: 0, vy: -3, size: 12, life: 1.8 });
+    fx.emit('sweat', -62, -24, { follow: true, vx: 0, vy: 6, size: 6, life: 1.4 });
+  }
+  // petting: a chubby cartoon hand comes in from the upper right, strokes the head a few times and leaves;
+  // the cat closes its eyes, leans into the hand and purrs
+  const HAND = { img: new Image(), t0: -9, dur: 2.4 };
+  HAND.img.src = '../../assets/props/hand.webp'; // preload, so the first pet already shows the hand
+  function wiggle() {
+    const t = now();
+    if (t - HAND.t0 < HAND.dur) return;
+    HAND.t0 = t; T.happy = t + HAND.dur + 0.3;
+    setTimeout(() => hearts(2), 900); setTimeout(() => hearts(2), 1700);
+  }
+  function handPose(t) { // enter 0..1, stroke offset -1..1 (along the head), contact 0..1
+    const el = t - HAND.t0;
+    if (el < 0 || el > HAND.dur) return null;
+    const IN = 0.32, OUT = 0.3;
+    const enter = Math.min(1, el / IN), leave = Math.max(0, (el - (HAND.dur - OUT)) / OUT);
+    const e = 1 - Math.pow(1 - enter * (1 - leave), 3);
+    const su = Math.max(0, Math.min(1, (el - IN) / (HAND.dur - IN - OUT)));
+    const stroke = -Math.sin(su * Math.PI * 3);            // three slow strokes, back and forth
+    const contact = el > IN && el < HAND.dur - OUT ? 1 : e;
+    return { e, stroke, contact };
+  }
+  function drawHand(ctx, R) {
+    const hp = handPose(now());
+    if (!hp || !HAND.img || !HAND.img.complete || !HAND.img.naturalWidth) return;
+    const w = 96, h = w * HAND.img.naturalHeight / HAND.img.naturalWidth;
+    // the palm (about 40% / 62% into the image) rests on the crown; the arm comes from the upper right
+    const ax = w * 0.4, ay = h * 0.62;
+    const x = R.hx + 10 + hp.stroke * 16 + (1 - hp.e) * 90;
+    const y = R.hy - R.hry * 0.58 + Math.abs(hp.stroke) * -2 + (1 - hp.e) * -80 + (st.bob || 0) * 0.5;
+    ctx.save(); ctx.globalAlpha = Math.min(1, hp.e * 1.6);
+    ctx.translate(x, y); ctx.rotate(-0.08 + hp.stroke * 0.07 + (1 - hp.e) * 0.25);
+    ctx.drawImage(HAND.img, -ax, -ay, w, h);
+    ctx.restore();
+  }
+  function greet() { if (hidden) return; T.wave = now() + 2; A.meow('short'); }
+  function bye() { T.cry = now() + 1.4; T.wave = now() + 2.6; A.meow('long'); }
+  function soul() { // break time: a long, relaxed stretch with eyes closed and a few soft sparkles
+    T.stretch = now() + 3.2; T.relax = now() + 3.2;
+    const R = head();
+    for (let i = 0; i < 5; i++) fx.emit('spark', R.hx + rnd(-70, 70), R.hy + rnd(-60, -20), { vy: rnd(-25, -12), vx: rnd(-8, 8), size: rnd(2.5, 4), life: 1.8, color: ['#ffe8a3', '#ffd1dc', '#cfe8ff'][i % 3] });
+  }
+  function water() { fx.setProp('water', 16, 362, 372); A.squeak(); }
+  function hearts(n, R = head()) { for (let i = 0; i < n; i++) fx.emit('heart', R.hx + rnd(-36, 36), R.hy - 46, { vy: rnd(-45, -28), size: rnd(7, 10), life: 1.4 }); }
+
+  /* ------------------------------------------------------------ paw strikes: instant, explicit lift -> press */
+  const STRIKE = 0.085; // seconds from lift to key contact
+  function strike(p, to, height = 10, dur = STRIKE) {
+    p.strike = { t0: now(), dur, from: { x: p.x, y: p.y, z: p.z }, to, h: height };
+    p.lastHit = now();
+  }
+
+  let privAlt = 0;
+  let lastKeyPos = null, lastPaw = 1, lastPawT = -9;
+  // pick a paw like a real cat: the nearer one, but keep using the same paw for nearby keys
+  // (hunt-and-peck), and leave the right paw on the mouse while the mouse is in use
+  function choosePaw(target, t) {
+    const mouseBusy = settings.showMouse && t - lastMouseUse < 0.8;
+    if (mouseBusy) return 1;
+    const cost = st.paws.map((p, i) => {
+      const home = i ? restR() : mouseInUse(t) ? S.mousePos(st) : restL();
+      let c = Math.hypot(target.x - home.x, target.y - home.y);
+      if (i === lastPaw && t - lastPawT < 0.6 && Math.hypot(target.x - p.x, target.y - p.y) < 38) c -= 30;
+      return c;
+    });
+    return cost[0] < cost[1] ? 0 : 1;
+  }
+  const capHolders = {}; // cap name -> Map(input name -> time down); several physical keys can share a cap
+  function capUp(cap) { delete st.keysDown[cap]; for (const p of st.paws) if (p.key === cap) { p.held = false; p.key = null; p.z = Math.max(p.z, 3); } }
+  function releaseAll() { // e.g. after hiding: key-ups that happened meanwhile were never seen
+    heldKeys.clear();
+    for (const cap in capHolders) { capHolders[cap].clear(); capUp(cap); }
+    for (const p of st.paws) { p.held = false; p.key = null; }
+  }
+  function pressKey(name, synthetic) {
+    if (name === 'Hidden') name = ['F', 'J', 'D', 'K'][privAlt++ % 4]; // privacy mode: animate home keys only
+    const k = KB.keyFor(name);
+    const t = now();
+    wake(true);
+    (capHolders[k.name] = capHolders[k.name] || new Map()).set(synthetic ? name + '#' + t : name, t);
+    st.keysDown[k.name] = true;
+    st.keyHeat[k.name] = 1;
+    const target = S.keyPoint(k.u, k.v);
+    const i = choosePaw(target, t);
+    const p = st.paws[i];
+    // the paw lands exactly on the key; far keys make the body lean over (see update)
+    const dist = Math.hypot(p.x - target.x, p.y - target.y);
+    strike(p, { x: target.x, y: target.y + 1 }, 8 + Math.min(6, dist * 0.06), 0.075 + Math.min(0.05, dist / 2500));
+    lastKeyPos = target; lastPaw = i; lastPawT = t;
+    p.held = true; p.key = k.name;
+    st.bob = 1.6;
+    // "A+B" only for keys really held together: modifiers that are down, or other keys held >150ms
+    // (fast typing overlaps keys by a few ms - those are separate presses, not a combo)
+    for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
+    const combo = settings.privacy ? [] : [...heldKeys].filter(([n, t0]) => n !== name && (KB.MODIFIER_NAMES[n] || t - t0 > 0.15)).map(([n]) => KB.MODIFIER_NAMES[n] || KB.labelFor(n));
+    if (!synthetic) heldKeys.set(name, t);
+    if (settings.showKeycaps && name !== 'Unknown') {
+      let label = settings.privacy ? '•' : KB.labelFor(name);
+      if (combo.length) label = [...new Set(combo)].join('+') + '+' + label;
+      fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2);
+    }
+    A.key(k.accent || k.mod);
+    if (settings.popMode) { T.pop = t + 0.2; A.pop(); }
+    if (!streakStart || t - lastKeyT > 180) streakStart = t;
+    lastKeyT = t;
+    if (fx.prop && fx.prop.kind === 'fish' && !fx.prop.gone) fx.prop.gone = 0.001; // back to work: hide the fish
+    huntPhase = 0; hunt = 0;
+    if (synthetic) return;
+    recentKeys.push(t); prune(recentKeys, 0.4);
+    if (recentKeys.length >= 7 && !on('shock')) T.shock = t + 1.3; // keyboard smash -> shocked
+    if (name === 'Backspace') { backspaces.push(t); prune(backspaces, 3); if (backspaces.length >= 7) huh(); }
+  }
+  function releaseKey(name) {
+    if (name === 'Hidden') { releaseAll(); return; }
+    const k = KB.keyFor(name);
+    const h = capHolders[k.name];
+    if (h) { h.delete(name); for (const n of [...h.keys()]) if (n.startsWith(name + '#')) { h.delete(n); break; } }
+    heldKeys.delete(name);
+    if (!h || !h.size) capUp(k.name);
+  }
+
+  function onInput(e) {
+    switch (e.t) {
+      case 'kd': if (typeof e.kpm === 'number') kpm = e.kpm; pressKey(e.name); break;
+      case 'ku': releaseKey(e.name); break;
+      case 'md': {
+        wake(true); lastMouseUse = now();
+        if (e.b === 1) st.mouse.l = 1; else if (e.b === 2) st.mouse.r = 1;
+        if (settings.showMouse && !st.paws[0].strike) { // the paw on the mouse clicks down
+          st.paws[0].press = 1; st.paws[0].z = -1.5;
+          const m = S.mousePos(st); fx.emit('ring', m.x + (e.b === 2 ? -4 : 4), m.y + 10, { vx: 0, vy: 0, size: 5, life: 0.35 });
+        }
+        if (settings.popMode) { T.pop = now() + 0.2; A.pop(); }
+        break;
+      }
+      case 'wh': lastMouseUse = now(); st.mouse.wheel += e.r > 0 ? 1 : -1; wake(false); break;
+    }
+  }
+
+  paw.on('input', onInput);
+  paw.on('cursor', (c) => {
+    const t = now();
+    const dx = c.x - cursor.x, dy = c.y - cursor.y;
+    const d = Math.hypot(dx, dy);
+    const dt = Math.max(0.008, t - (cursor.lastT || t));
+    cursor.x = c.x; cursor.y = c.y; cursor.lastT0 = cursor.lastT; cursor.lastT = t; // the very first sample is not 'mouse use'
+    cursor.speed = cursor.speed * 0.7 + (d / dt) * 0.3;
+    if (d > 0.5 && cursor.lastT0) {
+      cursor.moved = t;
+      st.hand.ox = S.clamp(st.hand.ox + dx * 0.05, -11, 11); // the cat's intent; its paw moves, the mouse follows the paw
+      st.hand.oy = S.clamp(st.hand.oy + dy * 0.05, -6, 6);
+      lastMouseUse = t;
+      if (d > 3) wake(false);
+      trackSpin();
+      trackPet(d);
+    }
+    updateHover();
+  });
+  paw.on('settings', (s) => {
+    settings = { ...settings, ...s };
+    st.showMouse = settings.showMouse;
+    A.configure(settings);
+    resize();
+    ignoring = null; updateHover(); // main may have reset click-through: re-announce our state
+  });
+  paw.on('act', (kind) => ({ greet, water, rest: soul, soul, bye, feed, spin: wiggle, wiggle, hiss })[kind]?.());
+  paw.on('held', (h) => {
+    st.held = h;
+    if (h) { T.meow = now() + 0.45; A.meow('short'); }                     // picked up: a little mew, big round eyes
+    else { noClickUntil = now() + 0.4; st.squashV = 7; st.bob = 3; T.happy = now() + 0.6; } // set down: soft landing bounce
+  });
+  paw.on('feed', feed);
+
+  /* ------------------------------------------------------------ pointer interactions */
+  function trackSpin() {
+    const R = head();
+    const dx = cursor.x - R.hx, dy = cursor.y - R.hy;
+    const r = Math.hypot(dx, dy);
+    if (r < 30 || r > 170) { lastAngle = null; return; }
+    const a = Math.atan2(dy, dx);
+    if (lastAngle != null) {
+      let da = a - lastAngle;
+      if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
+      spinAcc += da;
+      if (Math.abs(spinAcc) > Math.PI * 2 * 3 && !on('dizzy')) { T.dizzy = now() + 3; spinAcc = 0; }
+    }
+    lastAngle = a;
+  }
+  function trackPet(d) {
+    if (st.sleeping || st.held) return;
+    if (hover === 'head' && !pointerDown) {
+      petAccum += d;
+      if (petAccum > 240) T.happy = now() + 1.2;
+    }
+  }
+  function updateHover() {
+    hover = hitAt(cursor.x, cursor.y);
+    const ig = !hover && !pointerDown && !st.held;
+    if (ig !== ignoring) { ignoring = ig; paw.send('set-ignore', ig); }
+    canvas.style.cursor = hover === 'head' ? 'grab' : hover ? 'pointer' : 'default';
+  }
+  function hitAt(x, y) {
+    const p = fx.prop;
+    if (p && !p.gone && p.kind === 'water' && Math.abs(x - p.x) < 18 && y > p.y - 45 && y < p.y + 10) return 'prop';
+    return S.hitTest(st, x, y);
+  }
+
+  let fishCatch = null;
+  const mouth = () => (window.PawSprite && window.PawSprite.mouthPoint(settings.skin, st, head(), '../../')) || { x: head().hx, y: head().hy + 30 };
+  function feed() { // a dried fish is tossed in from the side; the cat opens wide and the fish goes INTO its mouth
+    if (fishCatch) return;
+    wake(false);
+    const M = mouth(), fromRight = Math.random() < 0.7;
+    const x0 = fromRight ? S.W + 12 : -12, y0 = M.y + rnd(-10, 20);
+    fx.emit('fish', x0, y0, { vx: 0, vy: 0, g: 0, life: 99, size: 8, vr: 0 });
+    fishCatch = { p: fx.parts[fx.parts.length - 1], t0: now(), x0, y0, dur: rnd(0.8, 0.95), H: rnd(55, 70), opened: false, jumped: false, gulp: -1, dir: fromRight ? 1 : -1 };
+  }
+  function updateFish(dt, tn) {
+    const f = fishCatch; if (!f) return;
+    const p = f.p, M = mouth();
+    if (f.gulp >= 0) { // slurp: the fish slides head-first into the open mouth and vanishes inside it
+      f.gulp += dt;
+      const v = Math.min(1, f.gulp / 0.38), e = v * v * (3 - 2 * v);
+      const lips = M.x + f.dir * M.rx * 0.45;                    // past this line the fish is inside the mouth
+      p.hole = { x: lips, dir: f.dir };
+      p.x = lips + f.dir * (p.size * 1.0 - e * p.size * 2.7);    // head at the lips -> tail tip gone inside
+      p.y = M.y + Math.sin(tn * 40) * 0.6 * (1 - v);
+      p.rot = (f.dir > 0 ? 0 : Math.PI) + Math.sin(tn * 30) * 0.18 * (1 - v);
+      if (v >= 1) { p.life = 0; fishCatch = null; st.catching = false; T.eat = tn + 1.2; T.happy = tn + 2.2; A.chomp(); setTimeout(() => hearts(3), 150); }
+      return;
+    }
+    const u = Math.min(1, (tn - f.t0) / f.dur);
+    const px = p.x, py = p.y;
+    p.x = S.lerp(f.x0, M.x + f.dir * p.size * 0.9, u);
+    const w = Math.sqrt(u);                                     // the arc peaks early, so it comes in low, at mouth height
+    p.y = S.lerp(f.y0, M.y, u) - f.H * 4 * w * (1 - w);
+    const vx = p.x - px, vy = p.y - py;
+    if (Math.abs(vx) + Math.abs(vy) > 0.01) p.rot = Math.atan2(vy, vx) - Math.PI + Math.sin(tn * 18) * 0.15 * (1 - u);
+    if (!f.opened && u > 0.45) { f.opened = true; A.meow('short'); }
+    if (!f.jumped && u > 0.8) { f.jumped = true; st.jumpV = -90; }
+    if (u >= 1) { f.gulp = 0; st.squashV = -5; }
+  }
+
+  function clickAt(region) {
+    const t = now();
+    const dbl = t - lastClickT < 0.35;
+    lastClickT = dbl ? -9 : t;
+    if (region === 'prop') { if (!fx.prop || fx.prop.gone) return; fx.prop.gone = 0.001; T.happy = t + 1.2; hearts(2); A.meow('short'); return; }
+    if ((region === 'head' || region === 'body') && st.sleeping) { wake(true); return; }
+    if (region === 'head' && dbl) { pokes.length = 0; wiggle(); return; }
+    if (region === 'head' || region === 'body') {
+      pokes.push(t); prune(pokes, 3);
+      if (pokes.length >= (settings.skin === 'maodie' ? 2 : 5)) { hiss(); return; }
+    }
+    if (region === 'head') { // boop! a happy squint, a little squash and a mew
+      T.squish = t + 0.75; A.meow('short');
+      st.squashV = -7; st.bob = 3; hearts(1);
+      if (settings.popMode) { T.pop = t + 0.18; A.pop(); }
+    } else if (region === 'body') {
+      T.meow = t + 0.35; A.meow('short');
+      st.earTwitch[Math.random() < 0.5 ? 0 : 1] = 1;
+      if (dbl) { T.slowBlink = t + 1.3; hearts(1); }
+    } else if (region === 'keyboard') {
+      const k = S.keyAt(cursor.x, cursor.y);
+      if (k) { pressKey(k.name, true); setTimeout(() => releaseKey(k.name), 120); }
+    } else if (region === 'mouse') {
+      st.mouse.l = 1; lastMouseUse = t; A.squeak();
+    }
+  }
+
+  const evPos = (e) => ({ x: e.clientX * S.W / window.innerWidth, y: e.clientY * S.W / window.innerWidth });
+  canvas.addEventListener('pointerdown', (e) => {
+    const ep = evPos(e); cursor.x = ep.x; cursor.y = ep.y;
+    const region = hitAt(ep.x, ep.y);
+    if (!region) return;
+    if (e.button === 2) { paw.send('context-menu'); return; }
+    if (e.button !== 0) return;
+    pointerDown = { region, t: now() };
+    if (region !== 'prop') { paw.send('drag-start'); try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } }
+  });
+  window.addEventListener('pointerup', async (e) => {
+    if (!pointerDown || (e.button !== 0 && (e.buttons & 1))) return; // left released (even if another button went up last)
+    const region = pointerDown.region; pointerDown = null;
+    const moved = region === 'prop' ? false : await paw.invoke('drag-end');
+    if (!moved && now() > noClickUntil) clickAt(region);
+  });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('wheel', (e) => {
+    if (!hover) return;
+    e.preventDefault();
+    if (e.ctrlKey) paw.send('scale-step', e.deltaY < 0 ? 1 : -1);
+    else { st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); }
+  }, { passive: false });
+  window.addEventListener('pointercancel', () => { if (pointerDown) { pointerDown = null; paw.invoke('drag-end').catch(() => {}); } });
+
+  /* ------------------------------------------------------------ simulation */
+  // semi-implicit Euler with sub-steps: stays stable even when a frame takes long (background tab, GC pause)
+  function spring(o, key, vkey, target, k, damp, dt) {
+    const n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      o[vkey] += (k * (target - o[key]) - damp * o[vkey]) * h;
+      o[key] += o[vkey] * h;
+    }
+    if (!Number.isFinite(o[key]) || Math.abs(o[key] - target) > 2000) { o[key] = target; o[vkey] = 0; }
+  }
+  const approach = (v, target, rate, dt) => v + (target - v) * (1 - Math.exp(-rate * dt));
+  const ease = (u) => 1 - (1 - u) * (1 - u);
+
+  function update(dt) {
+    const t = (st.t += dt);
+    const tn = now();
+    const idle = tn - lastInput;
+    const R = head();
+    const day = new Date();
+    const workHours = day.getDay() >= 1 && day.getDay() <= 5 && day.getHours() >= 9 && day.getHours() < 18;
+
+    // --- moods
+    const sleeping = !st.held && idle > 100;
+    const drowsy = !st.held && idle > 40;
+    const loafing = !st.held && idle > 18 && !on('wave') && !on('stretch'); // 揣手手
+    if (sleeping && !wasSleeping) { fx.emit('z', R.hx + 54, R.hy - 54, { vy: -12, vx: 7, size: 8, life: 2.4 }); if (fx.prop && fx.prop.kind === 'fish') fx.prop.gone = 0.001; }
+    wasSleeping = sleeping;
+    st.sleeping = sleeping;
+
+    // 摸鱼: idle during work hours -> a fish appears and the cat literally pets it
+    if (workHours && idle > 45 && !sleeping && !moyuShown && !fx.prop) {
+      moyuShown = true; const fp = S.keyPoint(0.12, 0.22);
+      fx.setProp('fish', 50, fp.x, fp.y);
+    }
+    if (idle < 2) moyuShown = false;
+    const moyu = !!(fx.prop && fx.prop.kind === 'fish' && !fx.prop.gone);
+
+    st.happy = approach(st.happy, on('happy') || on('eat') || moyu ? 1 : 0, 14, dt);
+    st.dizzy = on('dizzy') ? 1 : 0;
+    st.surprise = approach(st.surprise, on('surprise') ? 1 : 0, 12, dt);
+    st.hiss = approach(st.hiss, on('hiss') ? 1 : 0, 10, dt);
+    st.huh = approach(st.huh, on('huh') ? 1 : 0, 8, dt);
+    st.shock = approach(st.shock, on('shock') ? 1 : 0, 10, dt);
+    st.cry = approach(st.cry, on('cry') ? 1 : 0, 8, dt);
+    const feverTarget = kpm >= 240 && tn - lastKeyT < 1.5 ? 1 : 0;
+    st.fever = approach(st.fever, feverTarget, feverTarget ? 2.5 : 1.2, dt);
+    if (tn - lastKeyT > 1.2) kpm = Math.max(0, kpm - dt * 60);
+    // 班味: dark circles after ~40 min of continuous typing
+    const streak = tn - lastKeyT < 180 && streakStart ? tn - streakStart : 0;
+    st.tired = approach(st.tired, tiredOverride != null ? tiredOverride : S.clamp((streak - 40 * 60) / 600, 0, 1), 1, dt);
+    const siamese = settings.skin === 'siamese', maodie = settings.skin === 'maodie';
+    st.coal = approach(st.coal, siamese ? (tiredOverride != null ? tiredOverride : S.clamp(streak / 1800, 0, 1)) : 0, 0.5, dt); // 挖煤: face darkens with work
+    st.cross = approach(st.cross, siamese && (tn - lastKeyT < 0.8 || moyu) ? 1 : 0, 5, dt);        // siamese squint-cross when focusing close
+    // 圆头耄耋: hisses at a cursor that rushes at its face
+    if (maodie && !on('hiss') && tn > maodieCool && cursor.speed > 700 && Math.hypot(cursor.x - R.hx, cursor.y - R.hy) < 110 && tn - cursor.moved < 0.1) { maodieCool = tn + 6; hiss(); }
+
+    st.spin = 0;
+    // gentle wiggle sway, and an occasional curious head tilt (upright most of the time)
+    st.sway = on('wiggle') ? Math.sin(t * 16) * 0.05 * Math.min(1, (T.wiggle - tn) * 2) : 0;
+    if (!on('tilt') && Math.random() < dt * 0.06 && !sleeping) { T.tilt = tn + 1.8 + Math.random(); st.tiltDir = Math.random() < 0.5 ? -1 : 1; }
+    st.headTilt = approach(st.headTilt || 0, on('tilt') ? 0.07 * (st.tiltDir || 1) : st.huh > 0.5 ? 0.08 : 0, 4, dt);
+
+    // petting -> purr + kneading
+    petAccum = Math.max(0, petAccum - dt * 120);
+    const shouldPurr = (on('happy') && petAccum > 180) || tn - HAND.t0 < HAND.dur;
+    if (shouldPurr !== purring) { purring = shouldPurr; A.purr(purring); }
+    if (shouldPurr && tn - lastHeart > 0.7) { lastHeart = tn; hearts(1, R); }
+    spinAcc *= Math.exp(-dt * 0.6);
+
+    // slow blink ("I love you" in cat) when the cursor rests on the head
+    if (hover === 'head' && tn - cursor.moved > 1.2 && !on('slowBlink') && tn > slowBlinkCool && !sleeping) {
+      T.slowBlink = tn + 1.3; slowBlinkCool = tn + 7;
+      setTimeout(() => hearts(1), 700);
+    }
+
+    // hunting: a busy cursor near the cat -> crouch, butt wiggle, swipe
+    const cdist = Math.hypot(cursor.x - R.bx, cursor.y - 200);
+    const tempting = !hover && cdist > 70 && cdist < 200 && cursor.speed > 260 && tn - cursor.moved < 0.15 && tn - lastKeyT > 1.5 && !sleeping && !st.held;
+    if (huntPhase === 0) {
+      hunt = tempting ? hunt + dt : Math.max(0, hunt - dt * 0.8);
+      if (hunt > 0.9 && tn > huntCool) { huntPhase = 1; huntT = tn; }
+    } else if (huntPhase === 1 && tn - huntT > 0.9) { // pounce!
+      huntPhase = 2; huntT = tn;
+      st.jumpV = -110; // a small lunge; the paws stay on the keyboard
+      A.squeak();
+    } else if (huntPhase === 2 && tn - huntT > 0.55) {
+      huntPhase = 0; hunt = 0; huntCool = tn + 8;
+    }
+    const stretchingNow = on('stretch');
+    st.crouch = approach(st.crouch, huntPhase === 1 ? 1 : stretchingNow ? 1.3 : 0, stretchingNow ? 3 : 8, dt);
+    st.wiggle = approach(st.wiggle || 0, huntPhase === 1 ? 1 : 0, 8, dt);
+
+    // --- look target
+    let lx, ly;
+    if (st.held) { lx = Math.sin(t * 2) * 0.2; ly = 0.3; }
+    else if (sleeping) { lx = 0; ly = 0.5; }
+    else if (st.dizzy) { lx = Math.sin(t * 6) * 0.6; ly = Math.cos(t * 6) * 0.3; }
+    else if (moyu) { lx = -0.45; ly = 0.7; }
+    else if (fx.prop && fx.prop.kind === 'water' && !fx.prop.gone) { lx = -0.8; ly = 0.6; }
+    else if (on('groom')) { lx = -0.2; ly = 0.2; }
+    else {
+      // priority: a moving mouse > the key just typed > the cursor, lazily
+      let tx = cursor.x, ty = cursor.y;
+      const mouseActive = tn - cursor.moved < 0.9;
+      if (!mouseActive && lastKeyPos && tn - lastKeyT < 1.6) { tx = lastKeyPos.x; ty = lastKeyPos.y; }
+      const dx = tx - R.hx, dy = ty - (R.hy + 6);
+      lx = dx / (Math.abs(dx) + 70); ly = dy / (Math.abs(dy) + 70);
+    }
+    st.look.x = approach(st.look.x, lx, 6, dt); st.look.y = approach(st.look.y, ly, 6, dt);
+    st.eye.x = approach(st.eye.x, S.clamp(lx * 1.35, -1, 1), 18, dt); st.eye.y = approach(st.eye.y, S.clamp(ly * 1.35, -1, 1), 18, dt);
+    st.dilate = approach(st.dilate, st.held || huntPhase === 1 ? 1 : st.surprise > 0.5 ? 0.85 : st.happy > 0.5 ? 0.6 : drowsy ? 0.5 : 0.25, 6, dt);
+
+    // --- blinking, lids, yawns
+    if (blinkT >= 0) { // quick close (70ms), a tiny hold, softer open (110ms) - like a real blink
+      blinkT += dt;
+      const u = blinkT;
+      st.blink = u < 0.07 ? u / 0.07 : u < 0.1 ? 1 : Math.max(0, 1 - (u - 0.1) / 0.11);
+      st.blink = st.blink * st.blink * (3 - 2 * st.blink);
+      if (u > 0.21) { blinkT = -1; st.blink = 0; }
+    }
+    else if ((nextBlink -= dt) <= 0) { blinkT = 0; nextBlink = Math.random() < 0.2 ? 0.25 : rnd(2.5, 6); }
+    let yawnTilt = 0;
+    if (yawnT >= 0) {
+      yawnT += dt;
+      const p = yawnT / 2.2;
+      const k = p < 0.25 ? p / 0.25 : p > 0.75 ? (1 - p) / 0.25 : 1;
+      st.mouth = Math.max(st.mouth, k); yawnTilt = -0.1 * k;
+      if (yawnT > 2.2) yawnT = -1;
+    }
+    const grooming = on('groom');
+    const licking = grooming && T.groom - tn > 1.2;
+    let lidTarget = sleeping ? 1 : loafing ? 0.5 : drowsy ? 0.6 : 0;
+    if (on('slowBlink')) { const u = (T.slowBlink - tn) / 1.3; lidTarget = Math.sin(u * Math.PI) * 0.95; }
+    if (yawnT >= 0 || grooming || on('relax')) lidTarget = 0.95;
+    if (st.hiss > 0.5) lidTarget = 0.4;
+    if (st.fever > 0.5) lidTarget = 0.22; // focused
+    if (st.tired > 0.5 && !sleeping) lidTarget = Math.max(lidTarget, 0.35);
+    if (st.surprise > 0.5 || st.huh > 0.5 || st.shock > 0.5 || huntPhase === 1) lidTarget = 0;
+    st.lid = approach(st.lid, lidTarget, sleeping ? 2 : on('slowBlink') ? 12 : 7, dt);
+    st.headDrop = approach(st.headDrop, sleeping ? 8 : drowsy ? 3 : 0, 2.5, dt);
+    st.earDroop = approach(st.earDroop, sleeping ? 0.5 : on('pat') ? 0.6 : st.cry > 0.5 ? 0.7 : st.tired > 0.5 ? 0.25 : st.surprise > 0.5 ? -0.2 : huntPhase === 1 ? -0.15 : 0, 8, dt);
+    st.bubble = approach(st.bubble, sleeping ? 1 : 0, sleeping ? 0.6 : 8, dt);
+    st.tilt = approach(st.tilt, yawnTilt + st.huh * 0.24 + (st.dizzy ? Math.sin(t * 5) * 0.1 : 0), 8, dt);
+    st.bob = approach(st.bob, 0, 18, dt);
+    if (sleeping && Math.random() < dt * 0.5) fx.emit('z', R.hx + 50 + rnd(0, 10), R.hy - 50, { vy: -14, vx: rnd(5, 12), size: rnd(6, 9), life: 2.6 });
+    if (st.cry > 0.5 && Math.random() < dt * 5) fx.emit('tear', R.hx + (Math.random() < 0.5 ? -40 : 40), R.hy + 30, { vx: rnd(-8, 8), vy: 20, g: 300, size: 3, life: 0.6 });
+
+    // idle micro-actions (real cat habits)
+    if ((nextIdle -= dt) <= 0) {
+      nextIdle = rnd(6, 12);
+      if (!sleeping && !st.held && !st.spin && !moyu && huntPhase === 0) {
+        const r = Math.random();
+        if (settings.skin === 'maodie' && r < 0.3 && idle > 3) hiss();      // 圆头耄耋: hisses at nothing in particular
+        else if (r < 0.3) st.earTwitch[Math.random() < 0.5 ? 0 : 1] = 1;
+        else if (r < 0.5 && idle > 5 && !loafing) T.groom = tn + 2.8;          // 舔爪洗脸
+        else if (r < 0.62 && idle > 4) T.blep = tn + 1.6;                       // blep
+        else if (r < 0.75 && (drowsy || idle > 15) && yawnT < 0) yawnT = 0;
+        else if (r < 0.85) st.headShake = rnd(-3, 3);
+      }
+    }
+    st.earTwitch[0] = approach(st.earTwitch[0], 0, 7, dt); st.earTwitch[1] = approach(st.earTwitch[1], 0, 7, dt);
+    st.headShake = approach(st.headShake, st.hiss > 0.5 ? Math.sin(t * 36) * 1 : 0, 4, dt);
+    st.tongue = approach(st.tongue, on('tongue') || (licking && Math.sin(t * 14) > 0) ? 1 : 0, 16, dt);
+
+    // mouth
+    let mouthT = 0;
+    if (on('meow')) mouthT = 0.6;
+    if (on('pop')) mouthT = 1;
+    if (on('eat')) { mouthT = Math.sin(tn * 14) > 0 ? 0.55 : 0.1; if (Math.random() < dt * 5) A.chomp(); }
+    if (st.hiss > 0.5) mouthT = 0.8;
+    if (st.surprise > 0.5 || st.huh > 0.5 || st.shock > 0.5) mouthT = 0.3;
+    if (st.cry > 0.5) mouthT = 0.35;
+    if (yawnT < 0) st.mouth = approach(st.mouth, mouthT, on('pop') ? 40 : 18, dt);
+
+    // body: gravity for the rare small hop; a held cat turns into liquid (stretches long)
+    st.jumpV += 1200 * dt; st.jump += st.jumpV * dt;
+    if (st.jump > 0) { st.jump = 0; st.jumpV = 0; }
+    const stretching = on('stretch');
+    if (stretching && yawnT < 0 && T.stretch - tn > 2.2) yawnT = 0; // stretch comes with a big yawn
+    spring(st, 'squash', 'squashV', st.held ? -0.45 : stretching ? 0.12 : st.hiss > 0.5 ? (settings.skin === 'maodie' ? -0.28 : 0.18) : 0, 200, 14, dt); // 脊背龙: the maodie arches up tall
+    st.tailSpeed = approach(st.tailSpeed, st.hiss > 0.5 ? 3 : huntPhase === 1 ? 2.8 : st.fever > 0.5 ? 2.4 : sleeping ? 0.5 : st.happy > 0.5 ? 1.9 : 1.15, 1.5, dt);
+    st.tailPhase = (st.tailPhase || 0) + dt * st.tailSpeed;
+
+    // fast typing: subtle steam + a bead of sweat
+    if (st.fever > 0.5 && tn - lastSteam > 0.4) {
+      lastSteam = tn; const s = Math.random() < 0.5 ? -1 : 1;
+      fx.emit('steam', R.hx + s * 50, R.hy - 74, { vx: s * rnd(6, 12), vy: rnd(-34, -22), size: rnd(2.5, 4), life: 0.9 });
+    }
+    if (st.fever > 0.7 && tn - lastSweat > 2.2) { lastSweat = tn; fx.emit('sweat', -60, -20, { follow: true, vx: 0, vy: 10, size: 5.5, life: 1.2 }); }
+
+    // --- expression flags for the illustrated faces
+    st.meowing = on('meow');
+    st.catching = !!(fishCatch && fishCatch.opened);
+    st.squish = on('squish');
+    st.popping = on('pop');
+    st.chewing = on('eat');
+    st.blepping = on('blep') || (st.fever > 0.6 && Math.sin(t * 0.7) > 0.6); // concentration blep while typing fast
+    st.yawning = yawnT >= 0;
+    updateFish(dt, tn);
+    if (fishCatch && fishCatch.gulp < 0) { // eyes locked on the falling fish
+      const fp = fishCatch.p;
+      st.eye.x = S.clamp((fp.x - R.hx) / 50, -1, 1); st.eye.y = S.clamp((fp.y - R.hy) / 50, -1, 1);
+      st.lid = 0; st.dilate = 1;
+    }
+    // a pat from the hand squashes the head down a little
+    { const hp = handPose(tn); if (hp && hp.contact > 0.5) { st.bob = Math.max(st.bob || 0, 2.2 + Math.abs(hp.stroke) * 1.5); st.lid = Math.max(st.lid, 0.95); } st.petLean = hp ? hp.stroke * 0.035 * hp.contact : 0; }
+
+    // --- body lean: follow the cursor a little; lean over when a paw has to reach far
+    {
+      const SPR = window.PawSprite;
+      let leanT = st.look.x * 0.035 + (st.petLean || 0) + (st.mouse.gripped ? st.hand.ox * 0.003 : 0); // the shoulder goes with the arm that moves the mouse
+      if (SPR && !st.held) {
+        const reach = SPR.legReach(settings.skin) * 1.12;
+        st.paws.forEach((p, i) => {
+          const sh = SPR.shoulder(settings.skin, st, R, i ? 'r' : 'l');
+          if (!sh) return;
+          const tx = p.strike ? p.strike.to.x : p.tx, ty = p.strike ? p.strike.to.y : p.ty;
+          const need = Math.hypot(tx - sh.x, ty - sh.y) - reach;
+          const onMouse = i === 0 && !p.strike && mouseInUse(tn) && tn - p.lastHit > 0.45;
+          if (need > 0) leanT += Math.sign(tx - sh.x) * Math.min(onMouse ? 0.1 : 0.14, need / 170);
+        });
+      }
+      leanT = S.clamp(leanT, -0.18, 0.18);
+      st.lean = approach(st.lean || 0, leanT, 9, dt);
+      st.leanX = st.lean * 70;
+    }
+
+    // --- paws
+    const waving = on('wave') && tn - lastKeyT > 0.4;
+    st.paws.forEach((p, i) => {
+      const side = i ? 1 : -1;
+      if (p.strike) { // explicit lift -> press tween, no spring lag
+        const s = p.strike, u = Math.min(1, (tn - s.t0) / s.dur);
+        const e = ease(u);
+        p.x = S.lerp(s.from.x, s.to.x, e); p.y = S.lerp(s.from.y, s.to.y, e);
+        p.z = S.lerp(s.from.z, 0, u) + Math.sin(Math.PI * u) * s.h;
+        if (u >= 1) { p.strike = null; p.z = 0; p.press = 1; p.vx = p.vy = p.vz = 0; p.tx = p.x; p.ty = p.y; }
+        return;
+      }
+      let zt = 0;
+      if (st.held) { // picked up: the front legs hang straight down from the shoulders, swinging a little
+        const SPR = window.PawSprite, sh = SPR && SPR.shoulder(settings.skin, st, R, i ? 'r' : 'l');
+        const L = SPR ? SPR.legReach(settings.skin) : 80;
+        if (sh) { p.tx = sh.x + side * 2 + Math.sin(t * 2.6 + i * 1.7) * 3; p.ty = sh.y + L * 0.98; }
+      } else if (stretching) { // long forward stretch over the desk
+        const kp = S.keyPoint(i ? 0.62 : 0.34, 0.5); p.tx = kp.x; p.ty = kp.y; // front paws reach forward
+      } else if (st.spin) {
+        p.tx = R.bx + side * 26; p.ty = 238;
+      } else if (i === 1 && waving) { // lift the paw off the keys and give a little wave
+        const r = restR(); p.tx = r.x + 6 + Math.sin(t * 10) * 7; p.ty = r.y; zt = 18;
+      } else if (p.held && tn - p.lastHit < 2) {
+        // keep pressing the held key
+      } else if (i === 0 && mouseInUse(tn) && tn - p.lastHit > 0.45) {
+        // the paw first reaches the mouse where it lies, grips it, then moves it around itself
+        const m = S.mousePos(st);
+        if (!st.mouse.gripped) { p.tx = m.x; p.ty = m.y - GRIP; }
+        else { p.tx = S.MOUSE.x + st.hand.ox; p.ty = S.MOUSE.y + st.hand.oy - GRIP; }
+        zt = tn - lastMouseUse < 0.15 && st.mouse.l + st.mouse.r > 0.5 ? 0 : 0;
+      } else if (tn - p.lastHit > 0.5) {
+        if (p.held && tn - p.lastHit >= 2) p.held = false; // long hold / lost key-up: let the paw relax // back to the home position, resting on the keys
+        const r = i ? restR() : restL();
+        p.tx = r.x; p.ty = r.y + Math.sin(t * 2.4 + i) * 0.5;
+      }
+      spring(p, 'x', 'vx', p.tx, 1100, 60, dt);
+      spring(p, 'y', 'vy', p.ty, 1100, 60, dt);
+      spring(p, 'z', 'vz', p.held ? 0 : zt, 1300, 60, dt);
+      p.press = approach(p.press, p.held ? 0.8 : 0, 10, dt);
+    });
+
+    for (const k in st.keyHeat) { st.keyHeat[k] -= dt * 2; if (st.keyHeat[k] <= 0) delete st.keyHeat[k]; }
+    for (const cap in capHolders) { // a key-up that never arrived must not leave a cap pressed forever
+      const h = capHolders[cap];
+      for (const [n, t0] of h) if (tn - t0 > 6) h.delete(n);
+      if (!h.size && st.keysDown[cap]) capUp(cap);
+    }
+    st.mouse.l = approach(st.mouse.l, 0, 8, dt); st.mouse.r = approach(st.mouse.r, 0, 8, dt);
+    st.hand.ox = approach(st.hand.ox, 0, 1.6, dt); st.hand.oy = approach(st.hand.oy, 0, 1.6, dt);
+    { // grip: while the paw sits on the mouse, the mouse goes wherever the paw pushes it (never the other way round)
+      const p = st.paws[0], m = S.mousePos(st);
+      const onIt = mouseInUse(tn) && !p.strike && tn - p.lastHit > 0.45 && Math.hypot(p.x - m.x, p.y + GRIP - m.y) < 7;
+      st.mouse.gripped = onIt;
+      if (onIt) { st.mouse.x = p.x; st.mouse.y = p.y + GRIP; }
+      st.mouse.ox = st.mouse.x - S.MOUSE.x; st.mouse.oy = st.mouse.y - S.MOUSE.y;
+    }
+    fx.update(dt);
+    updateHover();
+  }
+
+  /* ------------------------------------------------------------ render */
+  let dpr = 1, pxScale = 1;
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const w = window.innerWidth, h = window.innerHeight;
+    pxScale = (w / S.W) * dpr;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  }
+  window.addEventListener('resize', resize);
+
+  function render() {
+    const th = KB.THEMES[settings.kbTheme] || KB.THEMES.latte;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
+    S.setCat(window.PawRigs && window.PawRigs[settings.skin] ? settings.skin : 'siamese');
+    const R = S.drawWorld(ctx, st, th, { showMouse: settings.showMouse, base: '../../' });
+    drawHand(ctx, R);
+    fx.draw(ctx, st, R);
+  }
+
+  // adaptive frame rate: full speed while something is happening, much less while idle/asleep
+  let last = now(), lastDraw = 0, hidden = false;
+  paw.on('visible', (v) => {
+    hidden = !v; last = now();
+    releaseAll(); pointerDown = null; st.held = false;
+    if (!v) { purring = false; A.purr(false); petAccum = 0; if (fishCatch) { fishCatch.p.life = 0; fishCatch = null; st.catching = false; } }
+    ignoring = true; hover = null; // main re-armed click-through; the next cursor sample re-evaluates hover
+  });
+  function frame() {
+    const t = now();
+    // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
+    // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
+    const action = t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.length || fx.caps.length || pointerDown || st.held || fishCatch;
+    const lively = t - cursor.moved < 1.2 || t - lastInput < 3;
+    const interval = hidden ? Infinity : action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
+    if (t - lastDraw >= interval - 0.003) {
+      const dt = Math.min(0.1, t - last); last = t; lastDraw = t;
+      try { update(dt); render(); } catch (err) { if (!frame.warned) { frame.warned = true; console.error('[frame]', err); } }
+    }
+    if (hidden) setTimeout(frame, 250); else requestAnimationFrame(frame); // idle cheaply while hidden
+  }
+
+  resize();
+  if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) { settings = { ...settings, ...s }; st.showMouse = settings.showMouse; A.configure(settings); } }).catch(() => {});
+  requestAnimationFrame(frame);
+
+  // exposed for the preview/test harness
+  window.__paw = {
+    st, fx, T, pressKey, releaseKey, clickAt, feed, greet, water, soul, bye, wiggle, hiss, huh, onInput,
+    setIdle: (s) => { lastInput = now() - s; }, setKpm: (v) => { kpm = v; }, setTired: (v) => { tiredOverride = v; },
+    groom: () => { T.groom = now() + 2.8; }, loaf: () => { lastInput = now() - 25; },
+    moyu: () => { const fp = S.keyPoint(0.12, 0.22); fx.setProp('fish', 50, fp.x, fp.y); lastInput = now() - 50; },
+    hunt: () => { huntPhase = 1; huntT = now(); cursor.x = 40; cursor.y = 150; },
+    tick: (dt) => { update(dt); render(); }, // test harness: advance the simulation by hand
+    render: () => render(), // test harness: redraw without advancing
+    get settings() { return settings; },
+  };
+})();

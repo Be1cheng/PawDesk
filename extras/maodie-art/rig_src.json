@@ -1,0 +1,20 @@
+{
+ "scale": 1.0,
+ "pawHeight": 85,
+ "head": {
+  "type": "ellipse",
+  "cx": 506,
+  "cy": 342,
+  "rx": 312,
+  "ry": 300,
+  "feather": 16
+ },
+ "faces": [
+  "base",
+  "blink",
+  "happy",
+  "sleep",
+  "hiss",
+  "shock"
+ ]
+}
