@@ -29,15 +29,38 @@ body {
   gap: 8px;
   margin-bottom: 2px;
   padding: 3px 6px 6px;
+  -webkit-app-region: drag;
+  cursor: grab;
   border-bottom: 1px solid #f0e1d6;
 }
 
-.tray-head img {
+.tray-head::after {
+  width: 8px;
+  height: 12px;
   flex: none;
+  margin-left: auto;
+  background: radial-gradient(circle, #8f6a5d80 1px, transparent 1.2px) 0 0 / 4px 4px;
+  content: '';
+}
+
+.tray-avatar {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  overflow: hidden;
   border: 1.5px solid #fffdf8;
   border-radius: 50%;
   background: radial-gradient(circle at 38% 25%, #fff7e9, #f1c8b8);
   box-shadow: 0 1px 3px #885c4c38;
+}
+
+/* the whole head, ears included, sits inside the round badge */
+.tray-avatar img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .tray-title { font-weight: 700; line-height: 17px; }

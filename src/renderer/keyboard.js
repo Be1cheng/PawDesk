@@ -44,6 +44,8 @@
     Delete: 'Del', Insert: 'Ins', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn', PrintScreen: 'PrtSc',
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', NumLock: 'Num', ScrollLock: 'ScrLk',
     NumpadMultiply: '*', NumpadAdd: '+', NumpadSubtract: '-', NumpadDecimal: '.', NumpadDivide: '/', NumpadEnter: 'Enter',
+    NumpadArrowUp: '↑', NumpadArrowDown: '↓', NumpadArrowLeft: '←', NumpadArrowRight: '→',
+    NumpadHome: 'Home', NumpadEnd: 'End', NumpadPageUp: 'PgUp', NumpadPageDown: 'PgDn', NumpadInsert: 'Ins', NumpadDelete: 'Del',
   };
   const MODIFIER_NAMES = { Ctrl: 'Ctrl', CtrlRight: 'Ctrl', Alt: 'Alt', AltRight: 'Alt', Shift: 'Shift', ShiftRight: 'Shift', Meta: 'Win', MetaRight: 'Win' };
 

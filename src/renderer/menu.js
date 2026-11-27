@@ -13,12 +13,17 @@
     ['clicks', 'statClicks', document.getElementById('today-clicks')],
   ];
   const scale = document.getElementById('scale');
+  const scaleValue = document.getElementById('scale-value');
   const volume = document.getElementById('volume');
+  const volumeRow = volume.closest('.range-row');
+  const soundMeow = document.querySelector('[data-setting="soundMeow"]');
+  const soundKeys = document.querySelector('[data-setting="soundKeys"]');
   const steps = document.querySelectorAll('[data-step]');
   const switches = document.querySelectorAll('[data-setting]');
   const languages = document.querySelectorAll('[data-lang]');
   const labels = document.querySelectorAll('[data-i18n]');
   const accessibleLabels = document.querySelectorAll('[data-i18n-label]');
+  const titles = document.querySelectorAll('[data-i18n-title]');
   const themeGrid = document.querySelector('.theme-grid');
   const themeName = document.getElementById('theme-name');
   const themeTemplate = document.getElementById('theme-chip-template');
@@ -62,7 +67,7 @@
     document.title = s.appName;
     for (const el of labels) el.textContent = s[el.dataset.i18n];
     for (const el of accessibleLabels) el.setAttribute('aria-label', s[el.dataset.i18nLabel]);
-    for (const b of steps) b.title = b.getAttribute('aria-label');
+    for (const el of titles) el.title = s[el.dataset.i18nTitle];
     for (const button of languages) {
       button.setAttribute('aria-pressed', button.dataset.lang === lang);
     }
@@ -108,16 +113,21 @@
       set(input.id, input.valueAsNumber / 100);
     });
   }
+  function setScale(value) {
+    scale.value = value;
+    renderRange(scale);
+    pendingRanges.delete('scale');
+    set('scale', value / 100);
+  }
+
+  scaleValue.addEventListener('dblclick', () => setScale(100));
+
   // precise size: each tap moves to the next multiple of 5% (40%..300%)
   for (const button of steps) {
     button.addEventListener('click', () => {
       const step = Number(button.dataset.step), v = scale.valueAsNumber;
       const next = Math.min(Number(scale.max), Math.max(Number(scale.min), step > 0 ? Math.floor(v / 5) * 5 + 5 : Math.ceil(v / 5) * 5 - 5));
-      if (next === v) return;
-      scale.value = next;
-      renderRange(scale);
-      pendingRanges.delete('scale');
-      set('scale', next / 100);
+      if (next !== v) setScale(next);
     });
   }
   // A hidden panel may stop receiving animation frames before its last preview is sent.
@@ -142,7 +152,14 @@
   moreContent.addEventListener('transitionend', (event) => {
     if (event.propertyName === 'grid-template-rows') revealMore();
   });
-  for (const input of switches) input.addEventListener('change', () => set(input.dataset.setting, input.checked));
+  function renderVolumeState() {
+    volumeRow.classList.toggle('is-muted', !soundMeow.checked && !soundKeys.checked);
+  }
+
+  for (const input of switches) input.addEventListener('change', () => {
+    if (input === soundMeow || input === soundKeys) renderVolumeState();
+    set(input.dataset.setting, input.checked);
+  });
   for (const button of languages) button.addEventListener('click', () => {
     lang = button.dataset.lang;
     localize();
@@ -163,6 +180,7 @@
     volume.value = Math.round(settings.volume * 100);
     localize();
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
+    renderVolumeState();
     card.classList.remove('is-opening');
     setMoreOpen(false);
     card.hidden = false;

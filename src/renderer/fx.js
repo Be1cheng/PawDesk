@@ -13,7 +13,7 @@
     (t) => mixColor(color, RGB_STOPS[(i + 1) % RGB_STOPS.length], t),
   ));
   const capSprites = new Map();
-  let capMeasure, ringSprite, petalSprite;
+  let capMeasure, ringSprite, petalSprite, cupSprite, deskFishSprite, treatSprites;
 
   function mixColor(a, b, t) {
     const from = parseInt(a.slice(1), 16), to = parseInt(b.slice(1), 16);
@@ -174,7 +174,7 @@
       drawCapSprite(ctx, sprite.detail, c.x, c.y, 0.3 + t * 0.7);
       ctx.restore();
     } else if (sprite.id === 'sakura' && age > 0.04) {
-      const t = age - 0.04, side = Math.sign(c.vx);
+      const t = age - 0.04, side = Math.sign(c.rot);
       const drift = sprite.width / 2 - 4 + 23 * t + 2 * Math.sin(14 * t);
       ctx.save();
       ctx.globalAlpha *= fade * Math.min(1, t * 8);
@@ -193,9 +193,17 @@
       const sprite = capSprite(label, accent, th ?? root.PawKeyboard.THEMES.latte);
       if (this.caps.length >= 4) this.caps.shift();
       const side = x < 216 ? -1 : 1; // fly outward, away from the face and paws
-      // springs out from beside the paw that pressed it, fast enough to clear the paw at once
+      // Allow for rotation, the initial pop, and the sakura petal's outward drift.
+      const radius = Math.hypot(sprite.body.width, sprite.body.height) / (2 * CAP_SCALE);
+      const popRoom = radius * 1.15;
+      const petalRoom = sprite.id === 'sakura' ? sprite.width / 2 + 27 : 0;
+      const endRoom = Math.max(radius, petalRoom);
+      const startX = S.clamp(x + side * 10, popRoom, S.W - popRoom);
+      const room = side < 0 ? startX : S.W - startX;
+      const speed = 78 + Math.random() * 30;
+      const vx = Math.max(0, Math.min(speed, (room - popRoom) / 0.12, (room - endRoom) / CAP_LIFE));
       this.caps.push({
-        sprite, x: x + side * 10, y: y - 6, vx: side * (78 + Math.random() * 30), vy: -150 - Math.random() * 30,
+        sprite, x: startX, y: y - 6, vx: side * vx, vy: -150 - Math.random() * 30 - Math.min(25, (speed - vx) * 0.28),
         rot: side * 0.06, vr: side * (0.17 + Math.random() * 0.27), age: -delay,
       });
     }
@@ -270,31 +278,19 @@
     drawProp(ctx, st) {
       const p = this.prop; if (!p) return;
       const pop = Math.min(1, p.age * 5) * (p.gone ? Math.max(0, 1 - p.gone * 2) : 1);
-      const bob = Math.sin(p.age * 3) * 1.5;
       ctx.save(); ctx.translate(p.x, p.y); ctx.scale(pop, pop);
       if (p.kind === 'fish') { // 摸鱼: a little fish lying on the keyboard
         ctx.rotate(-0.15);
-        drawFish(ctx, 10);
-        ctx.restore();
-        return;
-      }
-      if (p.kind === 'water') { // a warm glass of water on the desk
+        if (!deskFishSprite) {
+          const art = capContext(36, 14);
+          art.translate(18, 7);
+          drawFish(art, 10);
+          deskFishSprite = art.canvas;
+        }
+        drawCapSprite(ctx, deskFishSprite, 0, 0);
+      } else if (p.kind === 'water') {
         ctx.scale(1.45, 1.45);
-        ctx.fillStyle = 'rgba(60,40,25,0.22)'; S.ell(ctx, 0, 5, 13, 3.5); ctx.fill();
-        const glass = () => { ctx.beginPath(); ctx.moveTo(-10, -22); ctx.lineTo(10, -22); ctx.lineTo(8, 3); ctx.quadraticCurveTo(0, 6.5, -8, 3); ctx.closePath(); };
-        glass(); ctx.fillStyle = 'rgba(255,250,242,0.75)'; ctx.fill();
-        ctx.save(); glass(); ctx.clip();
-        const lvl = -11 + Math.sin(p.age * 4) * 0.8;
-        const wg = ctx.createLinearGradient(0, lvl, 0, 6); wg.addColorStop(0, '#a9dcf5'); wg.addColorStop(1, '#7cc0e6');
-        ctx.fillStyle = wg; ctx.fillRect(-12, lvl, 24, 20);
-        ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.fillRect(-7, -20, 2.4, 22);
-        ctx.restore();
-        ctx.beginPath(); ctx.ellipse(0, -22, 10, 2.6, 0, 0, Math.PI * 2); ctx.strokeStyle = '#6b503e'; ctx.lineWidth = 1.1; ctx.stroke();
-        glass(); ctx.lineWidth = 1.3; ctx.strokeStyle = '#6b503e'; ctx.lineJoin = 'round'; ctx.stroke();
-        ctx.translate(0, -34 + bob); ctx.scale(0.8, 0.8);
-        ctx.beginPath(); ctx.moveTo(0, -9); ctx.quadraticCurveTo(7, 0, 6, 3); ctx.arc(0, 3, 6, 0, Math.PI); ctx.quadraticCurveTo(-7, 0, 0, -9); ctx.closePath();
-        ctx.fillStyle = '#7cc0e6'; ctx.fill(); ctx.lineWidth = 1.3; ctx.strokeStyle = '#6b503e'; ctx.stroke();
-        ctx.fillStyle = '#fff'; S.ell(ctx, -2, 2, 1.6, 2.2); ctx.fill();
+        drawCapSprite(ctx, cupSprite ??= makeCupSprite(), 0, -9);
       }
       ctx.restore();
     }
@@ -306,9 +302,13 @@
         let x = p.x, y = p.y;
         if (p.follow && R) { x += R.hx; y += R.hy; }
         ctx.save();
-        if (p.hole) { // everything past the lips is inside the mouth: hidden, so the fish disappears into it
+        if (p.hole) {
+          const { x: mx, y: my, rx, ry, lipY } = p.hole;
+          // Show the fish above the lips and through the opening, masking the surrounding muzzle.
           ctx.beginPath();
-          if (p.hole.dir > 0) ctx.rect(p.hole.x, -1e4, 1e4, 2e4); else ctx.rect(p.hole.x - 1e4, -1e4, 1e4, 2e4);
+          ctx.rect(0, 0, S.W, lipY);
+          ctx.moveTo(mx + rx, my);
+          ctx.ellipse(mx, my, rx, ry, 0, 0, Math.PI * 2);
           ctx.clip();
         } ctx.globalAlpha = a; ctx.translate(x, y); ctx.rotate(p.rot);
         ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -381,7 +381,7 @@
             S.ell(ctx, s * 0.7, -s * 0.3, s * 0.6, s * 0.5); ctx.fill();
             break;
           }
-          case 'fish': drawFish(ctx, p.size); break;
+          case 'fish': drawTreat(ctx, p.size, p.tailWag); break;
           case 'ring': { // click ripple
             const r = p.size * (1 + age * 6);
             ctx.globalAlpha = a * 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
@@ -398,6 +398,102 @@
         ctx.restore();
       }
     }
+  }
+
+  function makeCupSprite() {
+    const ctx = capContext(30, 34);
+    ctx.translate(15, 26);
+    ctx.lineCap = 'round';
+
+    // Bake a soft contact shadow into the sprite without a blur filter.
+    ctx.save();
+    ctx.translate(0, 5.4);
+    ctx.scale(1, 0.2);
+    const shadow = ctx.createRadialGradient(0, 0, 2, 0, 0, 13);
+    shadow.addColorStop(0, '#57404a4a'); shadow.addColorStop(1, '#57404a00');
+    S.ell(ctx, 0, 0, 13, 13); ctx.fillStyle = shadow; ctx.fill();
+    ctx.restore();
+
+    const shape = new Path2D();
+    shape.moveTo(-11, -21.6); shape.lineTo(11, -21.6);
+    shape.bezierCurveTo(10.7, -13, 10.1, -5, 9.2, 0.5);
+    shape.bezierCurveTo(8.4, 7.5, -8.4, 7.5, -9.2, 0.5);
+    shape.bezierCurveTo(-10.1, -5, -10.7, -13, -11, -21.6); shape.closePath();
+    const glass = ctx.createLinearGradient(-11, 0, 11, 0);
+    glass.addColorStop(0, '#b2d6df'); glass.addColorStop(0.30, '#f8fffd');
+    glass.addColorStop(0.72, '#e5f5f8'); glass.addColorStop(1, '#b3d1df');
+    ctx.fillStyle = glass; ctx.fill(shape);
+    ctx.save(); ctx.clip(shape);
+    ctx.fillStyle = capShade(ctx, -11, 17, '#bde9ed', '#92d2e4', '#85b9db');
+    ctx.fillRect(-11, -11, 22, 17);
+    S.ell(ctx, 0, -11, 10.65, 2.35);
+    ctx.fillStyle = '#d7f4f1'; ctx.fill();
+    ctx.lineWidth = 0.6; ctx.strokeStyle = '#82bfce'; ctx.stroke();
+    S.ell(ctx, 3.2, -11.45, 3, 0.5); ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#6d8299'; ctx.lineWidth = 1; ctx.stroke(shape);
+
+    S.ell(ctx, 0, -21.6, 11, 3.05);
+    ctx.fillStyle = '#fbfcf5'; ctx.fill(); ctx.stroke();
+    S.ell(ctx, 0, -21.65, 8.8, 1.7);
+    ctx.fillStyle = '#c3dee7'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-7.7, -17.6); ctx.quadraticCurveTo(-7.3, -11.3, -6.5, -7.1);
+    ctx.moveTo(-5.8, -4.8); ctx.lineTo(-5.6, -3.3);
+    ctx.moveTo(-5.3, 1.7); ctx.quadraticCurveTo(-0.3, 3.9, 5.4, 1.7);
+    ctx.lineWidth = 1.3; ctx.strokeStyle = '#f5ffffb8'; ctx.stroke();
+
+    // Small paw decal, angled with the curved front of the glass.
+    ctx.fillStyle = '#fff4de';
+    S.ell(ctx, 2.1, -3.5, 2.1, 1.5); ctx.fill();
+    S.ell(ctx, -0.25, -5.7, 0.9, 1); ctx.fill();
+    S.ell(ctx, 1.6, -6.75, 0.91, 1.06); ctx.fill();
+    S.ell(ctx, 3.6, -6.6, 0.86, 1.02); ctx.fill();
+    S.ell(ctx, 5.0, -5.35, 0.76, 0.9); ctx.fill();
+    return ctx.canvas;
+  }
+
+  function makeTreatSprites() {
+    const body = capContext(24, 14);
+    body.translate(12, 7);
+    body.lineJoin = 'round'; body.lineCap = 'round';
+    body.beginPath(); body.moveTo(-10, 0);
+    body.bezierCurveTo(-9.8, -3.3, -5.6, -4.8, -1.8, -4.3);
+    body.bezierCurveTo(2.3, -4.1, 6.1, -2.8, 8.8, -0.55);
+    body.quadraticCurveTo(9.3, 0.1, 8.1, 0.9);
+    body.bezierCurveTo(3.2, 4.9, -4.7, 5.8, -8.4, 2.5);
+    body.quadraticCurveTo(-10, 1.2, -10, 0); body.closePath();
+    body.fillStyle = capShade(body, -4.4, 9, '#ab6d3e', '#eac081', '#ffe4b0'); body.fill();
+    body.strokeStyle = '#87583c'; body.lineWidth = 1; body.stroke();
+    body.beginPath(); body.moveTo(-4.7, -2.8); body.quadraticCurveTo(-3.1, -0.5, -4.1, 2.2);
+    body.moveTo(-0.7, -2.75); body.quadraticCurveTo(0.25, -2.0, 0.4, -1.0);
+    body.moveTo(2.1, -2.25); body.quadraticCurveTo(3.0, -1.6, 3.2, -0.85);
+    body.strokeStyle = '#a46b46'; body.lineWidth = 0.72; body.stroke();
+    S.ell(body, -7.15, -0.7, 1.28, 1.3); body.fillStyle = '#57362c'; body.fill();
+    S.ell(body, -7.42, -1.03, 0.36, 0.36); body.fillStyle = '#ffedcf'; body.fill();
+
+    const tail = capContext(12, 14);
+    tail.translate(2, 7);
+    tail.lineJoin = 'round'; tail.lineCap = 'round';
+    tail.beginPath(); tail.moveTo(0, -0.6);
+    tail.quadraticCurveTo(4, -1.7, 7.7, -4.8);
+    tail.quadraticCurveTo(8.1, -2.6, 6.1, 0);
+    tail.quadraticCurveTo(8.0, 2.4, 7.5, 4.7);
+    tail.quadraticCurveTo(3.2, 2.1, 0, 0.6); tail.closePath();
+    tail.fillStyle = capShade(tail, -4.8, 9.5, '#b87d4d', '#cd9460', '#e2ae74'); tail.fill();
+    tail.strokeStyle = '#87583c'; tail.lineWidth = 0.9; tail.stroke();
+    tail.beginPath(); tail.moveTo(3, -0.1); tail.quadraticCurveTo(4.5, -1.1, 6.2, -2.3);
+    tail.moveTo(3, 0.3); tail.quadraticCurveTo(4.5, 1.1, 6.2, 2.2);
+    tail.strokeStyle = '#9c6846'; tail.lineWidth = 0.65; tail.stroke();
+    return { body: body.canvas, tail: tail.canvas };
+  }
+
+  function drawTreat(ctx, size, tailWag = 0) {
+    const { body, tail } = treatSprites ??= makeTreatSprites();
+    ctx.scale(size / 10, size / 10);
+    ctx.save(); ctx.translate(7.6, 0); ctx.rotate(tailWag);
+    drawCapSprite(ctx, tail, 4, 0);
+    ctx.restore();
+    drawCapSprite(ctx, body, 0, 0);
   }
 
   function drawFish(ctx, s) { // 小鱼干: a little dried fish, silver belly, toasty golden back

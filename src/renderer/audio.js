@@ -36,7 +36,7 @@
   let nb = null;
   const base = '../../assets/sounds/';
   const pool = {};
-  let lastMeow = 0, purrEl = null, purrWant = 0, purrFade = null;
+  let lastMeow = 0, purrEl = null, purrWant = 0, purrFade = null, purrRequested = false;
   function clip(name) { // a few preloaded elements per sound so overlapping plays work
     const list = pool[name] || (pool[name] = []);
     const free = list.find((e) => e.paused || e.ended);
@@ -48,13 +48,24 @@
 
   const Audio = {
     configure(s) {
-      opts.volume = s.volume; opts.meow = s.soundMeow; opts.keys = s.soundKeys;
+      const wasMuted = opts.volume <= 0;
+      opts.volume = Math.max(0, s.volume); opts.meow = s.soundMeow; opts.keys = s.soundKeys;
       if (master) master.gain.value = opts.volume;
-      if (purrEl && purrWant > 0) { purrWant = Math.min(1, opts.volume * 0.55); purrEl.volume = purrWant; }
-      if (!opts.meow) this.purr(false);
+      if (opts.volume <= 0) {
+        if (wasMuted) return;
+        for (const el of activeClips) el.pause();
+        activeClips.clear();
+        if (purrEl) {
+          clearInterval(purrFade); purrFade = null;
+          purrWant = 0; purrEl.volume = 0; purrEl.pause();
+        }
+        scheduleSuspend();
+      } else if (!opts.meow) this.purr(false);
+      else if (wasMuted && purrRequested) this.purr(true);
+      else if (purrWant > 0) { purrWant = Math.min(1, opts.volume * 0.55); purrEl.volume = purrWant; }
     },
     key(accent) {
-      if (!opts.keys) return;
+      if (!opts.keys || opts.volume <= 0) return;
       const a = ctx(0.07);
       const t = a.currentTime;
       const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
@@ -68,7 +79,7 @@
     },
     // real kitten meows (CC0 recordings); each play is pitched a little differently so it never sounds canned
     meow(kind = 'normal') {
-      if (!opts.meow) return;
+      if (!opts.meow || opts.volume <= 0) return;
       const t = performance.now();
       if (t - lastMeow < 220) return;                  // no machine-gun meows
       lastMeow = t;
@@ -85,7 +96,8 @@
     },
     // a real purr loop that fades in and out softly
     purr(on) {
-      if (on ? !opts.meow : !purrEl) return;
+      purrRequested = on;
+      if (opts.volume <= 0 || (on ? !opts.meow : !purrEl)) return;
       if (!purrEl) { purrEl = new window.Audio(base + 'purr.ogg'); purrEl.loop = true; purrEl.volume = 0; }
       purrWant = on ? Math.min(1, opts.volume * 0.55) : 0;
       if (on && purrEl.paused) {
@@ -102,14 +114,14 @@
       }, 40);
     },
     squeak() {
-      if (!opts.meow) return;
+      if (!opts.meow || opts.volume <= 0) return;
       const a = ctx(0.13); const t = a.currentTime;
       const o = a.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(2600, t + 0.08);
       const g = a.createGain(); g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
       o.connect(g).connect(master); o.start(t); o.stop(t + 0.13);
     },
     chomp() {
-      if (!opts.meow) return;
+      if (!opts.meow || opts.volume <= 0) return;
       const a = ctx(0.1); const t = a.currentTime;
       const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
       const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
@@ -117,7 +129,7 @@
       src.connect(lp).connect(g).connect(master); src.start(t, 0, 0.1);
     },
     hiss() {
-      if (!opts.meow) return;
+      if (!opts.meow || opts.volume <= 0) return;
       const a = ctx(0.95); const t = a.currentTime;
       const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
       const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
@@ -125,7 +137,7 @@
       src.connect(hp).connect(g).connect(master); src.start(t, Math.random() * 0.05); src.stop(t + 0.95);
     },
     pop() {
-      if (!opts.meow) return;
+      if (!opts.meow || opts.volume <= 0) return;
       const a = ctx(0.11); const t = a.currentTime;
       const o = a.createOscillator(); o.type = 'sine';
       o.frequency.setValueAtTime(380 + Math.random() * 60, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.025); o.frequency.exponentialRampToValueAtTime(260, t + 0.08);

@@ -86,12 +86,24 @@ button {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
+  -webkit-app-region: drag;
+  cursor: grab;
   isolation: isolate;
   border-bottom: 1px solid #edd8ca;
   background:
     radial-gradient(ellipse at 6% 0%, #fff9ef 5%, transparent 64%),
     linear-gradient(112deg, #fff2df 0%, #f3dfca 57%, #f8e0e5 100%);
   box-shadow: inset 0 1px #fffbf5;
+}
+
+.menu-header::after {
+  position: absolute;
+  right: 16px;
+  bottom: 11px;
+  width: 8px;
+  height: 12px;
+  background: radial-gradient(circle, #8f6a5d80 1px, transparent 1.2px) 0 0 / 4px 4px;
+  content: '';
 }
 
 .banner-pattern {
@@ -106,20 +118,32 @@ button {
 }
 
 .cat-avatar {
+  position: relative;
   display: block;
   width: 46px;
   height: 46px;
   flex: none;
-  padding: 1px;
+  overflow: hidden;
   border: 2px solid #fffdf8;
   border-radius: 50%;
   background: radial-gradient(circle at 38% 25%, #fff7e9, #f1c8b8);
   box-shadow: 0 2px 5px #885c4c38;
-  object-fit: contain;
 }
 
-.header-copy { min-width: 0; padding-right: 24px; }
+/* the whole head, ears included, sits inside the round badge */
+.cat-avatar img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 1px 1px #885c4c33);
+}
+
+.header-copy { min-width: 0; }
 .close-btn {
+  -webkit-app-region: no-drag;
   position: absolute;
   top: 8px;
   right: 8px;
@@ -146,6 +170,9 @@ button {
 
 h1 {
   margin: 0 0 5px;
+  padding-right: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 16px;
   font-weight: 700;
   line-height: 22px;
@@ -357,6 +384,7 @@ h1 {
 }
 
 .range-row label { color: var(--ink); }
+.range-row.is-muted { opacity: .68; }
 
 .size-row {
   margin-top: 8px;
@@ -467,11 +495,11 @@ h1 {
   display: grid;
   min-height: 44px;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: 19px 16px;
+  grid-template-rows: auto auto;
   align-content: center;
   align-items: center;
   gap: 1px 10px;
-  padding-inline: 6px;
+  padding: 4px 6px;
   border-radius: 8px;
   line-height: 19px;
   cursor: pointer;
@@ -486,6 +514,13 @@ h1 {
   font-size: 11.5px;
   font-weight: 400;
   line-height: 16px;
+}
+
+:lang(en) .switch-hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
 }
 
 .switch-row input {

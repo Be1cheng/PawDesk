@@ -7,6 +7,7 @@
   const labels = document.querySelectorAll('[data-i18n]');
   const today = document.getElementById('today');
   const showLabel = document.getElementById('show-label');
+  const shortcut = document.getElementById('visibility-shortcut');
 
   function render(state) {
     const s = PawI18n.t(state.lang);
@@ -14,6 +15,7 @@
     document.documentElement.lang = locale;
     for (const el of labels) el.textContent = s[el.dataset.i18n];
     showLabel.textContent = state.visible ? s.trayHide : s.trayShow;
+    shortcut.hidden = !state.visibilityShortcutRegistered;
     const n = (v) => Number(v || 0).toLocaleString(locale);
     today.replaceChildren(
       s.trayToday + ' ', Object.assign(document.createElement('b'), { textContent: n(state.today.keys) }),
@@ -38,6 +40,7 @@
       void card.offsetHeight;
       card.classList.add('is-opening');
     }
-    paw.send('tray-ready', document.body.scrollHeight);
+    const { paddingTop, paddingBottom } = getComputedStyle(document.body);
+    paw.send('tray-ready', card.getBoundingClientRect().height + parseFloat(paddingTop) + parseFloat(paddingBottom));
   });
 })();

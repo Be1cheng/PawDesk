@@ -16,12 +16,14 @@
   }
   const ok = (i) => i && i.complete && i.naturalWidth > 0;
   const MOUSE_H = 46;  // on-screen height of the mouse, logical px
-  const PAD_W = 86;    // on-screen width of the pad
+  const PAD_W = 90;    // on-screen width of the pad
+  const PAD_SHIFT = 8, PAD_DROP = 3; // pad centre sits a bit left of and in front of the mouse's resting spot
 
   // pad: lies flat under the mouse's resting spot
   function drawPad(ctx, home, base, th) {
     const pad = themed('pad', th, base);
     if (!ok(pad)) return false;
+    home = { x: home.x - PAD_SHIFT, y: home.y + PAD_DROP };              // the pad sits a little left of the mouse, clear of the keyboard
     const w = PAD_W, h = w * pad.naturalHeight / pad.naturalWidth;
     ctx.save();
     const g = ctx.createRadialGradient(home.x, home.y + 10, 4, home.x, home.y + 10, w * 0.6);

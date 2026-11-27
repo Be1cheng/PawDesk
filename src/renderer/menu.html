@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="menu.css" />
 </head>
 <body>
-  <main class="menu-card" hidden>
+  <main class="menu-card" role="dialog" aria-labelledby="menu-title" hidden>
     <div class="menu-scroll">
       <header class="menu-header">
         <svg class="banner-pattern" viewBox="0 0 220 66" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -29,9 +29,9 @@
           <use href="#banner-paw" transform="translate(208 21) rotate(21) scale(1.43)" />
           <path d="M170 8q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4Zm42 41q0 3.5 3.5 3.5-3.5 0-3.5 3.5 0-3.5-3.5-3.5 3.5 0 3.5-3.5Z" />
         </svg>
-        <img class="cat-avatar" src="../../assets/icon.png" alt="" width="46" height="46" />
+        <span class="cat-avatar"><img src="../../assets/icon.png" alt="" width="36" height="36" /></span>
         <div class="header-copy">
-          <h1 data-i18n="appName"></h1>
+          <h1 id="menu-title" data-i18n="appName"></h1>
           <div class="today-chips">
             <span class="stat-chip" id="today-keys">
               <svg class="stat-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -83,7 +83,7 @@
             </span>
             <span data-i18n="menuPet"></span>
           </button>
-          <button class="quick-action" type="button" data-action="hide">
+          <button class="quick-action" type="button" data-action="hide" title="Ctrl+Alt+P">
             <span class="quick-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24">
                 <path class="icon-pink" d="M2.3 11.3C4.9 7.8 8.2 6.1 12 6.1s7.1 1.7 9.7 5.2a1.1 1.1 0 0 1 0 1.4c-2.6 3.5-5.9 5.2-9.7 5.2s-7.1-1.7-9.7-5.2a1.1 1.1 0 0 1 0-1.4Z" />
@@ -115,11 +115,11 @@
           <div class="range-row size-row">
             <label for="scale" data-i18n="size"></label>
             <div class="stepper">
-              <button class="step" type="button" data-step="-5" data-i18n-label="menuSmaller"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6" /></svg></button>
-              <input class="range" id="scale" type="range" min="40" max="300" step="1" value="100" />
-              <button class="step" type="button" data-step="5" data-i18n-label="menuBigger"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6M6 3v6" /></svg></button>
+              <button class="step" type="button" data-step="-5" data-i18n-label="menuSmaller" data-i18n-title="sizeHint"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6" /></svg></button>
+              <input class="range" id="scale" data-i18n-title="sizeHint" type="range" min="40" max="300" step="1" value="100" />
+              <button class="step" type="button" data-step="5" data-i18n-label="menuBigger" data-i18n-title="sizeHint"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6M6 3v6" /></svg></button>
             </div>
-            <output class="value" id="scale-value" for="scale" aria-hidden="true"></output>
+            <output class="value" id="scale-value" data-i18n-title="sizeResetHint" for="scale" aria-hidden="true"></output>
           </div>
         </section>
 

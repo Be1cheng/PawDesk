@@ -9,7 +9,8 @@
     body { margin: 0; overflow: hidden; padding: 20px 22px; font: 14px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
       background: radial-gradient(120% 60% at 100% 0%, #fde3e6 0%, rgba(253,227,230,0) 55%), linear-gradient(#fff9f2, #fbf1e6); color: #4a3328; user-select: none; }
     h1 { font-size: 18px; margin: 0 0 16px; display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: .2px; }
-    h1 img { width: 40px; height: 40px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px #fff, 0 3px 10px rgba(120, 72, 48, .18); }
+    h1 .avatar { position: relative; width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px #fff, 0 3px 10px rgba(120, 72, 48, .18); }
+    h1 .avatar img { position: absolute; left: 50%; top: 50%; width: 31px; height: 31px; transform: translate(-50%, -50%); } /* the whole head, ears included, inside the badge */
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .card { background: rgba(255,255,255,.82); border: 1px solid #f1dfd0; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 8px rgba(120, 72, 48, .06); }
     .card .v { font-size: 23px; font-weight: 800; color: #7a4a35; font-variant-numeric: tabular-nums; }
@@ -21,11 +22,18 @@
   </style>
 </head>
 <body>
-  <h1><img src="../../assets/icon.png" alt="" /><span id="title"></span></h1>
-  <div class="grid" id="cards"></div>
-  <h2 id="weekTitle"></h2>
+  <h1><span class="avatar"><img src="../../assets/icon.png" alt="" /></span><span id="title" data-i18n="statsTitle"></span></h1>
+  <div class="grid" id="cards">
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statToday"></div></div>
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statClicks"></div></div>
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statBest"></div></div>
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statActive"></div></div>
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statTotal"></div></div>
+    <div class="card"><div class="v"></div><div class="k" data-i18n="statTotalClicks"></div></div>
+  </div>
+  <h2 id="weekTitle" data-i18n="statWeek"></h2>
   <canvas id="chart"></canvas>
-  <div class="note" id="note"></div>
+  <div class="note" id="note" data-i18n="privacyNote"></div>
   <script src="../shared/i18n.js"></script>
   <script src="stats.js"></script>
 </body>

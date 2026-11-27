@@ -96,7 +96,7 @@
     // open eyes are redrawn procedurally so they can look around
     const curOpen = OPEN_EYES.has(fade.cur), prevOpen = fade.prev ? OPEN_EYES.has(fade.prev) : curOpen;
     const eyesOpen = fade.t >= 1 || curOpen === prevOpen ? (curOpen ? 1 : 0) : (curOpen ? fade.t : 1 - fade.t);
-    if (eyesOpen > 0.35 && e.rig.eyes) drawEyes(ctx, e, o, st, Math.min(1, (eyesOpen - 0.35) / 0.5), Math.min(0.5, Math.max((st.blink || 0) / 0.55 * 0.5, (st.lid || 0) * 0.55)));
+    if (eyesOpen > 0.35 && e.rig.eyes) drawEyes(ctx, e, o, st, Math.min(1, (eyesOpen - 0.35) / 0.5), Math.min(0.85, Math.max(Math.min(0.5, (st.blink || 0) / 0.55 * 0.5), (st.lid || 0) * 0.55 + Math.max(0, (st.lid || 0) - 0.6) * 1.1)));
   }
 
   /* ---------------- procedural eyes (match the art: dark ring, big pupil, blue iris, two highlights) */
@@ -215,9 +215,11 @@
         const g = cv.getContext('2d');
         g.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, r.sw, r.sh);
         g.globalCompositeOperation = 'destination-in';
-        const my = h * 0.4;
-        g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, my);
-        g.ellipse(w / 2, my, w / 2, h - my, 0, 0, Math.PI); g.closePath(); g.fill();
+        const my = h * 0.4, rl = i === 0 ? Math.min(w * 0.6, my) : 0, rrt = i === xs.length - 2 ? Math.min(w * 0.6, my) : 0;
+        // the outermost toes get a round outer shoulder, so a splayed toe never shows a straight cut edge
+        g.beginPath(); g.moveTo(0, rl); if (rl) g.quadraticCurveTo(0, 0, rl, 0);
+        g.lineTo(w - rrt, 0); if (rrt) g.quadraticCurveTo(w, 0, w, rrt);
+        g.lineTo(w, my); g.ellipse(w / 2, my, w / 2, h - my, 0, 0, Math.PI); g.closePath(); g.fill();
         if (shade) {
           g.globalCompositeOperation = 'source-atop';
           // a soft round highlight on the knuckle (not a band), and the tucked tip slightly in shadow
@@ -315,7 +317,7 @@
     // a raised paw tips forward at the wrist (toes pointing down at the key), so from above it looks shorter
     const tip = 1 - lift * 0.16;
     ctx.save(); ctx.translate(W.x, W.y); ctx.rotate(angP);
-    ctx.scale(sc * (1 + pr * 0.06), sc * tip * (1 - pr * 0.12));
+    ctx.scale(1 + lift * 0.015 + pr * 0.02, sc * tip * (1 - pr * 0.12)); // barely any widening: wider than the leg it would jut out at the wrist
     const kit = toeKit(e, side, im);
     const COL = Math.abs(angP - ang) > 0.02 ? 22 : 0;          // source px of wrist fur drawn above the paw
     const palmEnd = kit ? kit.top + 2 : y1;
