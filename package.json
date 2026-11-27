@@ -1,7 +1,7 @@
 {
   "name": "paw-desk",
   "productName": "PawDesk",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "A playful desktop pet cat that types along with your keyboard and mouse. 一只陪你敲键盘的桌面猫。",
   "main": "src/main/main.js",
   "author": "Be1cheng",
@@ -23,12 +23,13 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "check": "node scripts/check.js",
-    "dist": "electron-builder --win --x64",
+    "dist": "electron-builder --win --x64 --publish never",
     "dist:dir": "electron-builder --win --x64 --dir",
     "postinstall": "node node_modules/electron/install.js",
     "sprites": "python scripts/build_sprites.py siamese"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
@@ -39,6 +40,14 @@
     "appId": "io.github.be1cheng.pawdesk",
     "compression": "maximum",
     "afterPack": "scripts/after-pack.js",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Be1cheng",
+        "repo": "PawDesk",
+        "releaseType": "release"
+      }
+    ],
     "productName": "PawDesk",
     "copyright": "Copyright (C) 2026 Be1cheng",
     "directories": {
@@ -89,6 +98,8 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
       "license": "LICENSE",
       "artifactName": "PawDesk-Setup-${version}.${ext}"
@@ -119,8 +130,7 @@
     "electronLanguages": [
       "zh-CN",
       "en-US"
-    ],
-    "compression": "maximum"
+    ]
   },
   "engines": {
     "node": ">=22.12"

@@ -22,6 +22,10 @@
       ' ' + s.trayKeys + ' · ', Object.assign(document.createElement('b'), { textContent: n(state.today.clicks) }),
       ' ' + s.trayClicks,
     );
+    // a quiet row on top only when a new version exists (nothing at all when GitHub can't be reached)
+    const u = state.update, hasUpdate = !!u && (u.status === 'ready' || u.status === 'available');
+    document.getElementById('update-group').hidden = !hasUpdate;
+    if (hasUpdate) document.getElementById('update-label').textContent = u.status === 'ready' ? s.trayUpdateReady(u.version) : s.trayUpdateAvailable(u.version);
     document.querySelector('[data-action="pause"]').setAttribute('aria-checked', state.paused);
     document.querySelector('[data-action="lock"]').setAttribute('aria-checked', state.lockThrough);
   }

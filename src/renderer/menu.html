@@ -49,6 +49,7 @@
               <span class="sr-only" data-i18n="statClicks"></span>
               <span class="stat-value"></span>
             </span>
+            <button class="update-pill" id="update-pill" type="button" hidden></button>
           </div>
         </div>
         <button class="close-btn" type="button" data-action="close" data-i18n-label="menuClose">
@@ -182,6 +183,18 @@
                   <input type="checkbox" role="switch" data-setting="autoStart" aria-labelledby="startup-label" aria-describedby="startup-hint" />
                   <span class="switch-hint" id="startup-hint" data-i18n="autoStartHint"></span>
                 </label>
+                <label class="switch-row" id="auto-update-row" hidden>
+                  <span id="update-label" data-i18n="autoUpdate"></span>
+                  <input type="checkbox" role="switch" data-setting="autoUpdate" aria-labelledby="update-label" aria-describedby="update-hint" />
+                  <span class="switch-hint" id="update-hint" data-i18n="autoUpdateHint"></span>
+                </label>
+                <div class="update-row">
+                  <span class="update-text">
+                    <span id="update-version"></span>
+                    <span id="update-status" aria-live="polite"></span>
+                  </span>
+                  <button class="update-btn" id="update-btn" type="button"></button>
+                </div>
               </div>
             </div>
           </div>

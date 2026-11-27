@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
   x: null,
   y: null,
   visible: true,
+  autoUpdate: true,   // download new versions in the background and install them on quit
+  lastVersion: null,  // to say "updated to vX" once after an update
 };
 
 class JsonStore {
@@ -34,6 +36,7 @@ class JsonStore {
     this.data = { ...defaults };
     this.timer = null;
     this.pendingWrite = null;
+    this.retries = 0;
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); }
     catch (e) { console.error('[store] mkdir failed', e.message); }
     try {
@@ -42,7 +45,7 @@ class JsonStore {
     } catch (_) { /* first run or corrupt file: use defaults */ }
   }
   get(k) { return this.data[k]; }
-  set(k, v) { this.data[k] = v; this.save(); }
+  set(k, v) { this.data[k] = v; this.retries = 0; this.save(); }
   save(immediate = false) {
     if (immediate) {
       clearTimeout(this.timer); this.timer = null;
@@ -50,6 +53,7 @@ class JsonStore {
       try {
         fs.writeFileSync(this.tmp, JSON.stringify(this.data, null, this.indent));
         fs.renameSync(this.tmp, this.file);
+        this.retries = 0;
       } catch (e) { console.error('[store] save failed', e.message); }
       return;
     }
@@ -61,7 +65,16 @@ class JsonStore {
         try {
           await fs.promises.writeFile(this.tmp, JSON.stringify(this.data, null, this.indent));
           await fs.promises.rename(this.tmp, this.file);
-        } catch (e) { console.error('[store] save failed', e.message); }
+          this.retries = 0;
+        } catch (e) {
+          // e.g. the file is briefly locked (antivirus, an installer, a process still exiting): try again soon
+          const retry = !this.timer && this.retries < 3;
+          console.error(retry ? '[store] save failed, retrying' : '[store] save failed', e.message);
+          if (retry) {
+            this.retries++;
+            this.timer = setTimeout(() => { this.timer = null; this.save(); }, 3000);
+          }
+        }
       };
       const pending = this.pendingWrite = this.pendingWrite ? this.pendingWrite.then(write) : write();
       await pending;

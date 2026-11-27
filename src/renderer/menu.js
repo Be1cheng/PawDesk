@@ -83,6 +83,7 @@
     selectTheme(theme);
     renderRange(scale);
     renderRange(volume);
+    renderUpdate();
   }
 
   function renderRange(input) {
@@ -169,8 +170,44 @@
     button.addEventListener('click', () => paw.send('menu-action', button.dataset.action));
   }
 
+  // ---- updates: a quiet row in More, plus a small pill in the header only when a new version exists
+  const updatePill = document.getElementById('update-pill');
+  const updateBtn = document.getElementById('update-btn');
+  const updateRow = document.querySelector('.update-row');
+  const autoUpdateRow = document.getElementById('auto-update-row');
+  const updateStatus = document.getElementById('update-status');
+  let update = null;
+  let updateEpoch = 0;
+  function renderUpdate() {
+    const s = PawI18n.t(lang), u = update;
+    updateRow.hidden = !u;
+    autoUpdateRow.hidden = !u || u.portable || u.status === 'unsupported';
+    const ready = u?.status === 'ready', avail = u?.status === 'available';
+    updatePill.hidden = !ready && !avail;
+    if (!u) return;
+    document.getElementById('update-version').textContent = s.updateVersion(u.current);
+    const st = s.updateStatus[u.status];
+    updateStatus.title = updateStatus.textContent = typeof st === 'function' ? st(u.version, u.percent) : (st || '');
+    const getLabel = u.portable ? s.updateDownloadPage : s.updateGet;
+    updateBtn.hidden = u.status === 'downloading' || u.status === 'checking' || u.status === 'unsupported';
+    updateBtn.textContent = ready ? s.updateInstall : avail ? getLabel : s.updateCheck;
+    updateBtn.classList.toggle('is-primary', ready || avail);
+    if (ready || avail) {
+      updatePill.textContent = ready ? s.updatePillReady(u.version) : s.updatePillAvailable(u.version);
+      updatePill.title = ready ? s.updateInstall : getLabel;
+    }
+  }
+  const applyUpdate = () => paw.send('menu-update', 'apply');
+  updatePill.addEventListener('click', applyUpdate);
+  updateBtn.addEventListener('click', () => {
+    if (update && (update.status === 'ready' || update.status === 'available')) applyUpdate();
+    else paw.send('menu-update', 'check');
+  });
+  paw.on('menu-update', (u) => { updateEpoch++; update = u; renderUpdate(); });
+
   async function refresh() {
     const id = ++refreshId;
+    const epoch = updateEpoch;
     const [settings, stats] = await Promise.all([paw.invoke('get-settings'), paw.invoke('get-stats')]);
     if (id !== refreshId) return;
     lang = settings.lang === 'en' ? 'en' : 'zh';
@@ -178,6 +215,7 @@
     today = stats.today;
     scale.value = Math.round(settings.scale * 100);
     volume.value = Math.round(settings.volume * 100);
+    if (epoch === updateEpoch) update = settings.update || null;
     localize();
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
     renderVolumeState();

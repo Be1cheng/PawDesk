@@ -180,6 +180,8 @@ h1 {
 }
 
 .today-chips {
+  flex-wrap: wrap;
+  row-gap: 4px;
   display: flex;
   gap: 5px;
 }
@@ -505,6 +507,7 @@ h1 {
   cursor: pointer;
 }
 
+.switch-row[hidden] { display: none; }
 .switch-row:hover, .switch-row:has(:focus-visible), .disclosure:hover { background: var(--hover); }
 
 .switch-hint {
@@ -672,3 +675,75 @@ h1 {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ---- updates: quiet row in More, small pill in the header only when there is a new version */
+.update-row {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 4px;
+}
+
+.update-row[hidden] { display: none; }
+
+.update-text {
+  display: grid;
+  min-width: 0;
+  line-height: 17px;
+}
+
+#update-version { color: var(--ink); font-size: 12.5px; }
+
+#update-status {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.update-btn {
+  flex: none;
+  min-height: 26px;
+  padding-inline: 11px;
+  border: 1px solid #e8d4c8;
+  border-radius: 999px;
+  background: #fff8f2;
+  color: var(--cocoa);
+  font-size: 12px;
+}
+
+.update-btn:hover { background: #f8e7e2; }
+.update-btn[hidden] { display: none; }
+.update-btn.is-primary { border-color: #e9b3c1; background: #fbe4ea; color: #984653; }
+.update-btn.is-primary:hover { background: #f7d6df; }
+
+.update-pill {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  height: 21px;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px;
+  border: 1px solid #eab9c6;
+  border-radius: 999px;
+  background: #fdeef2;
+  color: #a64e6c;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.update-pill::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e0708e;
+  content: '';
+}
+
+.update-pill:hover { background: #fadbe4; }
+.update-pill[hidden] { display: none; }

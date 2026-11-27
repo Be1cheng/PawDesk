@@ -7,6 +7,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeI
 const { existsSync } = require('fs');
 const path = require('path');
 const { JsonStore, Stats, DEFAULT_SETTINGS } = require('./store');
+const { createUpdater, newer } = require('./updater');
 const I18N = require('../shared/i18n');
 
 const APP_ID = 'io.github.be1cheng.pawdesk';
@@ -19,7 +20,7 @@ const MENU_H = 664;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
-  'reminders', 'alwaysOnTop', 'privacy', 'paused',
+  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'autoUpdate',
 ];
 const SKINS = ['siamese']; // more cats live in extras/ until they're ready
 const DEV = process.argv.includes('--dev');
@@ -70,6 +71,13 @@ let lastKeyAt = 0;
 let typingSince = 0;
 let lastWaterAt = Date.now();
 let lastRestAt = 0;
+let updater = null;     // quiet GitHub updates (src/main/updater.js)
+let lastUpdate = null;
+let giftRight = false;
+let balloonUrl = null;  // page a click on the current tray balloon opens
+let quitting = false;   // includes the goodbye animation
+let quitStarted = false; // Electron has started closing windows
+let updatingNow = false; // quitting to install an update
 
 const S = () => I18N.t(settings.get('lang'));
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
@@ -108,9 +116,11 @@ function reclampWindow() {
 
 function setWindowBounds(bounds) {
   const b = winBounds;
-  if (b.x === bounds.x && b.y === bounds.y && b.width === bounds.width && b.height === bounds.height) return;
-  win.setBounds(bounds);
-  cacheWindowBounds();
+  if (b.x !== bounds.x || b.y !== bounds.y || b.width !== bounds.width || b.height !== bounds.height) {
+    win.setBounds(bounds);
+    cacheWindowBounds();
+  }
+  if (!drag) syncGiftPosition();
 }
 
 function createWindow() {
@@ -153,6 +163,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     pushSettings();
+    syncGiftPosition(true);
     if (settings.get('visible') !== false) { win.showInactive(); startCursorPoll(); setTimeout(greet, 1200); }
     else send('visible', false); // started hidden (tray only): the renderer idles
   });
@@ -248,6 +259,7 @@ function toggleVisible(force) {
     win.showInactive();
     rearmPetWindow();
     win.moveTop();
+    syncGiftPosition();
   } else {
     win.hide();
     if (!settings.get('hideHintShown') && tray && process.platform === 'win32') { // tell people where the cat went
@@ -355,7 +367,7 @@ function reportHookFailure(err) {
 
 function syncHook() { // listen only while the pet is visible and not paused
   if (!hook) return;
-  const want = !powerBlocks.size && settings.get('visible') !== false && !settings.get('paused');
+  const want = !quitting && !powerBlocks.size && settings.get('visible') !== false && !settings.get('paused');
   if (want === hookRunning) return;
   if (!want) {
     stopHook();
@@ -447,6 +459,8 @@ function act(kind) { send('act', kind); }
 function greet() { act('greet'); }
 
 function quitWithGoodbye() {
+  if (quitting) return;
+  quitting = true;
   if (!win || !win.isVisible()) { app.quit(); return; }
   act('bye');
   setTimeout(() => app.quit(), 1600);
@@ -482,6 +496,11 @@ function toggleSetting(key) {
       showTrayBalloon(S().lockHint);
     }
   }
+  if (key === 'autoUpdate' && updater) {
+    const enabled = settings.get(key);
+    updater.setAutoInstall(enabled);
+    if (enabled && updater.state.status === 'available') updater.download();
+  }
   pushSettings();
   rebuildMenus();
 }
@@ -493,12 +512,15 @@ function rebuildMenus() {
   if (settings.get('paused')) lines.push(s.trayPaused);
   if (settings.get('lockThrough')) lines.push(s.trayLock);
   if (hookFailed) lines.push(s.trayHookUnavailable);
+  const up = updater?.state;
+  if (up?.status === 'ready') lines.push(settings.get('autoUpdate') ? s.updateReadyTip(up.version) : s.updateReadyManualTip(up.version));
   tray.setToolTip(lines.join('\n'));
   if (trayWin && !trayWin.isDestroyed() && trayWin.isVisible()) trayWin.webContents.send('tray-open', trayState());
 }
 
-function showTrayBalloon(content) {
+function showTrayBalloon(content, url = null) {
   if (!tray || process.platform !== 'win32') return;
+  balloonUrl = url; // clicking the balloon opens this page (only the "updated" note has one)
   try { tray.displayBalloon({ title: S().appName, content, iconType: 'info' }); } catch (_) { /* ignore */ }
 }
 
@@ -506,7 +528,7 @@ function showAbout() {
   dialog.showMessageBox({
     type: 'info', title: S().about, message: 'PawDesk v' + app.getVersion(), detail: S().aboutText,
     buttons: ['OK', 'GitHub'], icon: iconImage(),
-  }).then((r) => { if (r.response === 1) shell.openExternal('https://github.com/Be1cheng/PawDesk'); });
+  }).then((r) => { if (r.response === 1) shell.openExternal('https://github.com/Be1cheng/PawDesk').catch(() => {}); });
 }
 
 function iconImage() {
@@ -520,7 +542,65 @@ function createTray() {
   tray = new Tray(img);
   tray.on('click', () => { closeTrayMenu(); toggleVisible(); });
   tray.on('right-click', openTrayMenu);
+  tray.on('balloon-click', () => { if (balloonUrl) shell.openExternal(balloonUrl).catch(() => {}); balloonUrl = null; });
   rebuildMenus();
+}
+
+/* ---------------------------------------------------------------- updates */
+
+function syncGiftPosition(force = false) {
+  const state = updater?.state;
+  if (!state || !winBounds || (!force && state.status !== 'ready')) return;
+  const { x, width } = winBounds;
+  const right = x + 60 * width / BASE_W < screen.getDisplayMatching(winBounds).workArea.x;
+  if (!force && right === giftRight) return;
+  giftRight = right;
+  send('update', { ...state, giftRight });
+}
+
+function onUpdateChange(state) {
+  const previous = lastUpdate;
+  lastUpdate = state;
+  if ((state.status === 'ready') !== (previous?.status === 'ready')) syncGiftPosition(true);
+  if (menuOpen && menuWin && !menuWin.isDestroyed()) menuWin.webContents.send('menu-update', state);
+  if (state.status !== previous?.status || state.version !== previous?.version) rebuildMenus();
+}
+
+function quitForUpdate(install) {
+  if (quitting) return;
+  quitting = true;
+  // save everything now and skip the save on quit: the installer restarts the new version right away,
+  // and a late write from this old process must not overwrite what the new one stores
+  const go = async () => {
+    if (quitStarted) return;
+    clearTimeout(settings.timer); settings.timer = null;
+    clearTimeout(stats.timer); stats.timer = null;
+    syncHook();
+    while (settings.pendingWrite || stats.pendingWrite) {
+      await Promise.allSettled([settings.pendingWrite, stats.pendingWrite]);
+    }
+    if (quitStarted) return;
+    settings.save(true); stats.save(true);
+    updatingNow = true;
+    try { install(); } catch (err) { console.error('[update]', err.message); }
+    setTimeout(() => {
+      if (quitStarted) return;
+      updatingNow = false;
+      quitting = false;
+      syncHook();
+    }, 1000);
+  };
+  if (!win || !win.isVisible()) { go(); return; }
+  act('bye');
+  setTimeout(go, 1600);
+}
+
+function announceUpdated() { // one quiet note after the app updated itself; clicking it shows what's new
+  const last = settings.get('lastVersion'), now = app.getVersion();
+  // electron-updater relaunches with --updated after installing; otherwise (installed on quit) compare versions
+  const updated = process.argv.includes('--updated') || (last && newer(now, last));
+  if (updated) showTrayBalloon(S().updatedHint(now), updater.releaseUrl(now));
+  if (last !== now || updated) settings.set('lastVersion', now); // always written after an update, so the note shows once
 }
 
 function openStats() {
@@ -663,6 +743,7 @@ function trayState() {
     lang: settings.get('lang'), today: stats.today(), visible: !!win?.isVisible(),
     paused: !!settings.get('paused'), lockThrough: !!settings.get('lockThrough'),
     visibilityShortcutRegistered,
+    update: updater ? { ...updater.state } : null,
   };
 }
 
@@ -742,6 +823,7 @@ function trayAction(action) {
     reset: () => { if (win) { wake(); setWindowBounds(clampToScreen({ ...winBounds, ...defaultPos(winBounds) })); savePos(); } },
     about: showAbout,
     quit: quitWithGoodbye,
+    update: () => updater?.apply(quitForUpdate),
   };
   if (!Object.hasOwn(actions, action)) return;
   closeTrayMenu();
@@ -826,6 +908,18 @@ function setupIpc() {
     closeMenu();
     menuActions[action]();
   });
+  ipcMain.on('menu-update', (e, what) => { // 'check' keeps the panel open to show the result; 'apply' updates
+    if (!fromMenu(e) || !updater) return;
+    if (what === 'check') updater.check(true);
+    else if (what === 'apply') {
+      const { status, portable } = updater.state;
+      if (status === 'ready' || (portable && status === 'available')) closeMenu();
+      updater.apply(quitForUpdate);
+    }
+  });
+  ipcMain.on('update-apply', (e) => {
+    if (fromPet(e) && updater?.state.status === 'ready') updater.apply(quitForUpdate);
+  });
   const fromTray = (e) => trayWin && !trayWin.isDestroyed() && e.sender === trayWin.webContents;
   ipcMain.on('tray-ready', (e, height) => { if (fromTray(e) && Number.isFinite(height)) placeTrayMenu(height); });
   ipcMain.on('tray-action', (e, action) => { if (fromTray(e) && typeof action === 'string') trayAction(action); });
@@ -838,7 +932,7 @@ function setupIpc() {
   });
   ipcMain.handle('get-settings', (e) => {
     const data = { ...settings.data };
-    if (fromMenu(e)) data.autoStart = autoStart;
+    if (fromMenu(e)) { data.autoStart = autoStart; data.update = updater ? { ...updater.state } : null; }
     return data;
   });
 }
@@ -871,8 +965,11 @@ app.whenReady().then(() => {
   if (!startup && settings.get('visible') === false) settings.set('visible', true);
 
   setupIpc();
+  updater = createUpdater({ settings, onChange: onUpdateChange, log: (m) => console.error('[update]', m) });
   createWindow();
   createTray();
+  setTimeout(announceUpdated, 10000); // after an update the installer has only just finished; let things settle
+  updater.start();
   startHook();
   visibilityShortcutRegistered = globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (process.argv.includes('--stats')) openStats();
@@ -889,12 +986,15 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', (e) => e.preventDefault());
 
+app.on('before-quit', () => { quitting = quitStarted = true; });
+
 app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
   stopCursorPoll();
   clearTimeout(menuDestroyTimer);
   clearTimeout(trayDestroyTimer);
   stopHook();
+  if (updatingNow) return; // already saved in quitForUpdate
   const writes = [settings?.pendingWrite, stats?.pendingWrite].filter(Boolean);
   if (writes.length) {
     // Finish any in-flight rename before writing the final snapshot synchronously.

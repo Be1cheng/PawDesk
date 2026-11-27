@@ -279,6 +279,35 @@
     updateHover();
     if (d > 0) pokeLoop(false); // just make sure the loop is awake; it keeps its own pace while the cursor moves
   });
+  // a new version has been downloaded: a little gift box waits on the desk (click it to update now)
+  const GIFT = { left: 30, right: 392, y: 372 };
+  const gift = { on: false, a: 0, x: GIFT.left };
+  paw.on('update', (u) => {
+    gift.on = u?.status === 'ready';
+    gift.x = u?.giftRight ? GIFT.right : GIFT.left;
+    pokeLoop();
+  });
+  function drawGift(ctx, t, dt) {
+    gift.a = Math.max(0, Math.min(1, gift.a + (gift.on ? dt * 3 : -dt * 4)));
+    if (gift.a <= 0) return;
+    const a = gift.a, pop = a < 1 ? 0.6 + 0.4 * (1 - Math.pow(1 - a, 3)) + Math.sin(a * Math.PI) * 0.12 : 1;
+    const hop = Math.max(0, Math.sin((t % 5) / 0.45 * Math.PI)) * ((t % 5) < 0.45 ? 3 : 0); // a small hop every 5 s
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(gift.x, GIFT.y);
+    ctx.fillStyle = 'rgba(40,28,20,0.18)'; ctx.beginPath(); ctx.ellipse(0, 1, 13 - hop, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(0, -hop); ctx.scale(pop, pop);
+    ctx.lineWidth = 1; ctx.strokeStyle = '#b5657a';
+    ctx.fillStyle = '#f4a9bb'; ctx.beginPath(); ctx.roundRect(-10, -15, 20, 15, 2.5); ctx.fill(); ctx.stroke();      // box
+    ctx.fillStyle = '#f7bccb'; ctx.beginPath(); ctx.roundRect(-11.5, -19, 23, 5.5, 2); ctx.fill(); ctx.stroke();       // lid
+    ctx.fillStyle = '#fff4e6'; ctx.fillRect(-2, -19, 4, 19);                                                         // ribbon
+    ctx.strokeStyle = '#fff4e6'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';                                          // bow
+    ctx.beginPath(); ctx.ellipse(-4, -21.5, 4, 2.6, -0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(4, -21.5, 4, 2.6, 0.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(-8, -13, 3, 11);                                          // shine
+    const tw = (t * 1.3) % 1;                                                                                          // a twinkle
+    if (tw < 0.5) { const k = Math.sin(tw / 0.5 * Math.PI); ctx.fillStyle = `rgba(255,236,170,${k})`; ctx.save(); ctx.translate(12, -22); ctx.rotate(0.785); ctx.fillRect(-1.6 * k, -1.6 * k, 3.2 * k, 3.2 * k); ctx.restore(); }
+    ctx.restore();
+  }
+
   paw.on('settings', (s) => {
     if ((s.privacy !== undefined && s.privacy !== settings.privacy) || (s.paused && !settings.paused)) releaseAll();
     settings = { ...settings, ...s };
@@ -330,6 +359,7 @@
     if (canvas.style.cursor !== style) canvas.style.cursor = style;
   }
   function hitAt(x, y) {
+    if (gift.on && gift.a > 0.5 && Math.abs(x - gift.x) < 15 && y > GIFT.y - 26 && y < GIFT.y + 6) return 'gift';
     const p = fx.prop;
     if (p && !p.gone && p.kind === 'water' && Math.abs(x - p.x) < 18 && y > p.y - 45 && y < p.y + 10) return 'prop';
     return S.hitTest(st, x, y);
@@ -390,6 +420,7 @@
     const t = now();
     const dbl = t - lastClickT < 0.35;
     lastClickT = dbl ? -9 : t;
+    if (region === 'gift') { paw.send('update-apply'); return; } // the cat waves goodbye, then the update installs
     if (region === 'prop') { if (!fx.prop || fx.prop.gone) return; fx.prop.gone = 0.001; T.happy = t + 1.2; hearts(2); A.meow('short'); return; }
     if ((region === 'head' || region === 'body') && st.sleeping) { wake(true); return; }
     if (region === 'head' && dbl) { pokes.length = 0; wiggle(); return; }
@@ -414,21 +445,28 @@
   }
 
   const evPos = (e) => ({ x: e.clientX * S.W / window.innerWidth, y: e.clientY * S.W / window.innerWidth });
+  const isDragRegion = (region) => region !== 'prop' && region !== 'gift';
   canvas.addEventListener('pointerdown', (e) => {
     pokeLoop();
     const ep = evPos(e); cursor.x = ep.x; cursor.y = ep.y;
     const region = hitAt(ep.x, ep.y);
     if (!region) return;
     if (e.button === 2) { paw.send('context-menu'); return; }
-    if (e.button !== 0) return;
-    pointerDown = { region, t: now() };
-    if (region !== 'prop') { paw.send('drag-start'); try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ } }
+    if (e.button !== 0 || pointerDown) return;
+    pointerDown = { region, id: e.pointerId };
+    if (isDragRegion(region)) paw.send('drag-start');
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
   });
   window.addEventListener('pointerup', async (e) => {
-    if (!pointerDown || (e.button !== 0 && (e.buttons & 1))) return; // left released (even if another button went up last)
+    if (!pointerDown || pointerDown.id !== e.pointerId || (e.button !== 0 && (e.buttons & 1))) return; // left released (even if another button went up last)
     const region = pointerDown.region; pointerDown = null;
-    const moved = region === 'prop' ? false : await paw.invoke('drag-end');
-    if (!moved && now() > noClickUntil) { clickAt(region); pokeLoop(); }
+    if (isDragRegion(region)) {
+      if (await paw.invoke('drag-end')) return;
+    } else {
+      const { x, y } = evPos(e);
+      if (hitAt(x, y) !== region) return;
+    }
+    if (now() > noClickUntil) { clickAt(region); pokeLoop(); }
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
@@ -437,7 +475,13 @@
     if (e.ctrlKey) paw.send('scale-step', e.deltaY < 0 ? 1 : -1);
     else { st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.deltaY > 0 ? 1 : -1; }
   }, { passive: false });
-  window.addEventListener('pointercancel', () => { if (pointerDown) { pointerDown = null; paw.invoke('drag-end').catch(() => {}); } });
+  function cancelPointer(e) {
+    if (!pointerDown || pointerDown.id !== e.pointerId) return;
+    const region = pointerDown.region; pointerDown = null;
+    if (isDragRegion(region)) paw.invoke('drag-end').catch(() => {});
+  }
+  window.addEventListener('pointercancel', cancelPointer);
+  canvas.addEventListener('lostpointercapture', cancelPointer);
 
   /* ------------------------------------------------------------ simulation */
   // semi-implicit Euler with sub-steps: stays stable even when a frame takes long (background tab, GC pause)
@@ -829,6 +873,7 @@
     ctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
     S.setCat(window.PawRigs && window.PawRigs[settings.skin] ? settings.skin : 'siamese');
     const R = S.drawWorld(ctx, st, th, { showMouse: settings.showMouse, base: '../../' });
+    const tn = now(); drawGift(ctx, tn, Math.min(0.1, tn - (drawGift.t || tn))); drawGift.t = tn;
     drawHand(ctx, R);
     fx.draw(ctx, st, R);
   }
