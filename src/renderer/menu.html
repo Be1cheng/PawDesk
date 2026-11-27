@@ -114,7 +114,11 @@
           <div class="theme-grid" role="group" aria-labelledby="theme-label"></div>
           <div class="range-row size-row">
             <label for="scale" data-i18n="size"></label>
-            <input class="range" id="scale" type="range" min="40" max="300" step="1" value="100" />
+            <div class="stepper">
+              <button class="step" type="button" data-step="-5" data-i18n-label="menuSmaller"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6" /></svg></button>
+              <input class="range" id="scale" type="range" min="40" max="300" step="1" value="100" />
+              <button class="step" type="button" data-step="5" data-i18n-label="menuBigger"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6M6 3v6" /></svg></button>
+            </div>
             <output class="value" id="scale-value" for="scale" aria-hidden="true"></output>
           </div>
         </section>

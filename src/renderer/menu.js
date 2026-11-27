@@ -14,6 +14,7 @@
   ];
   const scale = document.getElementById('scale');
   const volume = document.getElementById('volume');
+  const steps = document.querySelectorAll('[data-step]');
   const switches = document.querySelectorAll('[data-setting]');
   const languages = document.querySelectorAll('[data-lang]');
   const labels = document.querySelectorAll('[data-i18n]');
@@ -61,6 +62,7 @@
     document.title = s.appName;
     for (const el of labels) el.textContent = s[el.dataset.i18n];
     for (const el of accessibleLabels) el.setAttribute('aria-label', s[el.dataset.i18nLabel]);
+    for (const b of steps) b.title = b.getAttribute('aria-label');
     for (const button of languages) {
       button.setAttribute('aria-pressed', button.dataset.lang === lang);
     }
@@ -85,6 +87,7 @@
     const percent = (value / 100).toLocaleString(document.documentElement.lang, { style: 'percent' });
     document.getElementById(input.id + '-value').value = percent;
     input.setAttribute('aria-valuetext', percent);
+    if (input === scale) for (const b of steps) b.disabled = b.dataset.step < 0 ? value <= Number(scale.min) : value >= Number(scale.max);
   }
 
   function flushRanges() {
@@ -103,6 +106,18 @@
     input.addEventListener('change', () => {
       pendingRanges.delete(input.id);
       set(input.id, input.valueAsNumber / 100);
+    });
+  }
+  // precise size: each tap moves to the next multiple of 5% (40%..300%)
+  for (const button of steps) {
+    button.addEventListener('click', () => {
+      const step = Number(button.dataset.step), v = scale.valueAsNumber;
+      const next = Math.min(Number(scale.max), Math.max(Number(scale.min), step > 0 ? Math.floor(v / 5) * 5 + 5 : Math.ceil(v / 5) * 5 - 5));
+      if (next === v) return;
+      scale.value = next;
+      renderRange(scale);
+      pendingRanges.delete('scale');
+      set('scale', next / 100);
     });
   }
   // A hidden panel may stop receiving animation frames before its last preview is sent.
