@@ -22,21 +22,38 @@ const MENU_TOGGLES = [
 const SKINS = ['siamese']; // more cats live in extras/ until they're ready
 const DEV = process.argv.includes('--dev');
 
+for (const name of ['disable-background-networking', 'disable-component-update', 'disable-http-cache']) {
+  app.commandLine.appendSwitch(name);
+}
+const disabledFeatures = app.commandLine.getSwitchValue('disable-features').split(',').filter(Boolean);
+disabledFeatures.push('CalculateNativeWinOcclusion', 'MediaRouter', 'OptimizationHints', 'Translate',
+  'AutofillServerCommunication', 'HardwareMediaKeyHandling');
+app.commandLine.appendSwitch('disable-features', [...new Set(disabledFeatures)].join(','));
+Menu.setApplicationMenu(null);
+
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 if (process.platform === 'win32') app.setAppUserModelId('io.github.be1cheng.pawdesk');
 
 let win = null;
+let winBounds = null;
 let statsWin = null;
 let menuWin = null;
 let menuOpen = false;
+let menuDestroyTimer = null;
+let menuSlidersDirty = false;
 let tray = null;
+let trayKeys, trayClicks;
+let autoStart;
+let appIcon;
 let settings;
 let stats;
 let hook = null;
 let ignoring = null;
 let drag = null;
 let cursorTimer = null;
-let lastCursor = { x: -1, y: -1 };
+let lastCursor = null;
+let lastScreenCursor = null;
+let lastCursorMove = 0;
 const held = new Map(); // keycode -> time of the last keydown (repeat filter; a lost key-up heals itself)
 
 // reminder bookkeeping
@@ -66,6 +83,17 @@ function clampToScreen(b) {
 function defaultPos(size) {
   const wa = screen.getPrimaryDisplay().workArea;
   return { x: wa.x + wa.width - size.width - 24, y: wa.y + wa.height - size.height };
+}
+
+function cacheWindowBounds() {
+  if (win) winBounds = win.getBounds();
+}
+
+function setWindowBounds(bounds) {
+  const b = winBounds;
+  if (b.x === bounds.x && b.y === bounds.y && b.width === bounds.width && b.height === bounds.height) return;
+  win.setBounds(bounds);
+  cacheWindowBounds();
 }
 
 function createWindow() {
@@ -99,23 +127,27 @@ function createWindow() {
       autoplayPolicy: 'no-user-gesture-required',
     },
   });
+  cacheWindowBounds();
+  win.on('move', cacheWindowBounds);
+  win.on('resize', cacheWindowBounds);
   if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setIgnore(true);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     pushSettings();
-    if (settings.get('visible') !== false) { win.showInactive(); setTimeout(greet, 1200); }
+    if (settings.get('visible') !== false) { win.showInactive(); startCursorPoll(); setTimeout(greet, 1200); }
     else send('visible', false); // started hidden (tray only): the renderer idles
   });
-  win.on('closed', () => { win = null; });
-  win.on('hide', closeMenu);
+  win.on('closed', () => { stopCursorPoll(); win = null; winBounds = null; });
+  win.on('hide', () => { stopCursorPoll(); closeMenu(); });
   if (process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 
-  cursorTimer = setInterval(pollCursor, 16); // 60 Hz: eyes & paws react without lag
-
   // developer aid: PAWDESK_DEMO=1 plays a scripted sequence of synthetic events (for visual testing)
-  if (!app.isPackaged && process.env.PAWDESK_DEMO) {
+  if (!app.isPackaged && process.env.PAWDESK_DEMO === 'mouse') { // mouse-only demo: move around, click left and right
+    for (let i = 0; i < 120; i++) setTimeout(() => send('cursor', { x: 120 + Math.sin(i / 9) * 80, y: 180 + Math.cos(i / 7) * 40 }), 2500 + i * 30);
+    [3600, 4300, 5000].forEach((at, k) => setTimeout(() => send('input', { t: 'md', b: k === 1 ? 2 : 1 }), at));
+  } else if (!app.isPackaged && process.env.PAWDESK_DEMO) {
     const kd = (name, at) => { setTimeout(() => send('input', { t: 'kd', name, kpm: 120 }), at); setTimeout(() => send('input', { t: 'ku', name }), at + 70); };
     const base = 2500;
     'HELLOWORLD'.split('').forEach((k, i) => kd(k, base + i * 150));
@@ -158,28 +190,27 @@ function setIgnore(ignore) {
   win.setIgnoreMouseEvents(v, { forward: !lock });
 }
 
-function setScale(next, anchor = true) {
+function setScale(next, preview = false) {
   const s = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(next * 100) / 100));
-  settings.set('scale', s);
-  if (win) {
-    const b = win.getBounds();
-    const size = sizeFor(s);
-    // keep the bottom-center (where the cat sits) fixed while resizing
-    const nb = anchor
-      ? { x: Math.round(b.x + b.width / 2 - size.width / 2), y: b.y + b.height - size.height, ...size }
-      : { x: b.x, y: b.y, ...size };
-    win.setBounds(clampToScreen(nb));
-    if (drag) drag.win = { ...drag.win, width: size.width, height: size.height };
-    savePos();
+  const changed = s !== settings.get('scale');
+  if (changed) {
+    settings.set('scale', s);
+    if (win) {
+      const b = winBounds, size = sizeFor(s);
+      // keep the bottom-center (where the cat sits) fixed while resizing
+      const nb = { x: Math.round(b.x + b.width / 2 - size.width / 2), y: b.y + b.height - size.height, ...size };
+      setWindowBounds(clampToScreen(nb));
+      if (drag) drag.win = { ...drag.win, width: size.width, height: size.height };
+      savePos();
+    }
+    pushSettings();
   }
-  pushSettings();
-  rebuildMenus();
+  refreshSliderMenu(preview, changed);
 }
 
 function savePos() {
-  if (!win) return;
-  const b = win.getBounds();
-  settings.data.x = b.x; settings.data.y = b.y; settings.save();
+  if (!winBounds) return;
+  settings.data.x = winBounds.x; settings.data.y = winBounds.y; settings.save();
 }
 
 function toggleVisible(force) {
@@ -187,7 +218,6 @@ function toggleVisible(force) {
   const v = typeof force === 'boolean' ? force : !win.isVisible();
   if (drag) { const moved = drag.moved; drag = null; if (moved) send('held', false); } // a drag can't survive a hide
   if (v) {
-    lastCursor = { x: -1e9, y: -1e9 }; // force a fresh cursor sample right after showing
     win.showInactive();
     // after hide/show Windows can drop the click-through forwarding and the topmost level: re-arm both
     ignoring = null; setIgnore(true);
@@ -195,7 +225,6 @@ function toggleVisible(force) {
     win.moveTop();
   } else {
     win.hide();
-    if (menuWin && !menuWin.isDestroyed()) menuWin.hide();
     if (!settings.get('hideHintShown') && tray && process.platform === 'win32') { // tell people where the cat went
       settings.set('hideHintShown', true);
       try { tray.displayBalloon({ title: S().appName, content: S().hiddenHint, iconType: 'info' }); } catch (_) { /* ignore */ }
@@ -204,21 +233,38 @@ function toggleVisible(force) {
   settings.set('visible', v);
   syncHook();
   send('visible', v);
+  if (v) startCursorPoll();
   rebuildMenus();
 }
 
+function stopCursorPoll() {
+  clearTimeout(cursorTimer); cursorTimer = null;
+}
+
+function startCursorPoll() {
+  stopCursorPoll();
+  lastCursor = null; // refresh hover after showing
+  lastScreenCursor = null;
+  pollCursor();
+}
+
 function pollCursor() {
-  if (!win || !win.isVisible()) return;
+  cursorTimer = null;
+  if (!win?.isVisible()) return;
   const p = screen.getCursorScreenPoint();
-  const b = win.getBounds();
-  const scale = b.width / BASE_W;
-  const x = (p.x - b.x) / scale;
-  const y = (p.y - b.y) / scale;
-  if (drag) dragStep(p);
-  if (Math.abs(x - lastCursor.x) > 0.05 || Math.abs(y - lastCursor.y) > 0.05) {
-    lastCursor = { x, y };
-    send('cursor', { x, y, sx: p.x, sy: p.y });
+  const now = performance.now();
+  if (p.x !== lastScreenCursor?.x || p.y !== lastScreenCursor?.y) {
+    lastScreenCursor = p;
+    lastCursorMove = now;
   }
+  const b = winBounds, scale = b.width / BASE_W;
+  const x = (p.x - b.x) / scale, y = (p.y - b.y) / scale;
+  if (drag) dragStep(p);
+  if (x !== lastCursor?.x || y !== lastCursor?.y) {
+    lastCursor = { x, y };
+    send('cursor', lastCursor);
+  }
+  cursorTimer = setTimeout(pollCursor, drag || now - lastCursorMove < 1000 ? 16 : 100);
 }
 
 /* ---------------------------------------------------------------- drag */
@@ -234,7 +280,7 @@ function dragStep(p) {
   if (drag.moved) {
     const nx = Math.round(drag.win.x + dx);
     const ny = Math.round(drag.win.y + dy);
-    win.setBounds({ x: nx, y: ny, width: drag.win.width, height: drag.win.height });
+    setWindowBounds({ x: nx, y: ny, width: drag.win.width, height: drag.win.height });
   }
 }
 
@@ -246,7 +292,7 @@ function endDrag() {
   drag = null;
   lastDragEnd = { moved, at: Date.now() };
   if (moved && win) {
-    win.setBounds(clampToScreen(win.getBounds()));
+    setWindowBounds(clampToScreen(winBounds));
     savePos();
     send('held', false);
   }
@@ -258,6 +304,11 @@ function endDrag() {
 const exePath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 // a source run (npm start) is `electron.exe <project dir>`: the login item needs that argument too
 const loginArgs = () => (app.isPackaged ? [] : [path.resolve(process.argv[1] || '.')]);
+function setAutoStart(openAtLogin) {
+  app.setLoginItemSettings({ openAtLogin, path: exePath(), args: loginArgs() });
+  autoStart = openAtLogin;
+}
+
 let hookRunning = false;
 function syncHook() { // listen only while the pet is visible and not paused
   if (!hook) return;
@@ -301,9 +352,14 @@ function startHook() {
     });
     uIOhook.on('mouseup', (e) => {
       if (drag && e.button === 1) endDrag();
-      send('input', { t: 'mu', b: e.button });
     });
-    uIOhook.on('wheel', (e) => send('input', { t: 'wh', r: e.rotation }));
+    let lastWheel = -Infinity;
+    uIOhook.on('wheel', (e) => {
+      const now = performance.now();
+      if (now - lastWheel < 100) return;
+      lastWheel = now;
+      send('input', { t: 'wh', r: e.rotation });
+    });
     hook = uIOhook;
     syncHook();
   } catch (err) {
@@ -352,10 +408,9 @@ function toggleSetting(key) {
   rebuildMenus();
 }
 
-function buildMenu() {
+function buildMenu(today) {
   const s = S();
   const st = settings.data;
-  const today = stats.today();
   const kbTheme = Object.hasOwn(s.kbThemes, st.kbTheme) ? st.kbTheme : 'latte';
   const check = (label, key) => ({ label, type: 'checkbox', checked: !!st[key], click: () => toggleSetting(key) });
   const radio = (label, key, value, after) => ({
@@ -408,10 +463,10 @@ function buildMenu() {
         check(s.lockThrough, 'lockThrough'),
         check(s.reminders, 'reminders'),
         {
-          label: s.autoStart, type: 'checkbox', checked: app.getLoginItemSettings({ path: exePath(), args: loginArgs() }).openAtLogin,
-          click: (mi) => { app.setLoginItemSettings({ openAtLogin: mi.checked, path: exePath(), args: loginArgs() }); },
+          label: s.autoStart, type: 'checkbox', checked: autoStart,
+          click: (mi) => setAutoStart(mi.checked),
         },
-        { label: s.resetPos, click: () => { const b = win.getBounds(); win.setBounds({ ...b, ...defaultPos(b) }); savePos(); } },
+        { label: s.resetPos, click: () => { if (win) { setWindowBounds({ ...winBounds, ...defaultPos(winBounds) }); savePos(); } } },
       ],
     },
     { label: s.language, submenu: [radio('中文', 'lang', 'zh'), radio('English', 'lang', 'en')] },
@@ -422,11 +477,19 @@ function buildMenu() {
   ]);
 }
 
-function rebuildMenus() {
-  if (tray) {
-    tray.setContextMenu(buildMenu());
-    tray.setToolTip(S().appName);
-  }
+function rebuildMenus(statsOnly = false) {
+  if (!tray) return;
+  const today = stats.today();
+  if (statsOnly && today.keys === trayKeys && today.clicks === trayClicks) return;
+  tray.setContextMenu(buildMenu(today));
+  tray.setToolTip(S().appName);
+  trayKeys = today.keys; trayClicks = today.clicks;
+  menuSlidersDirty = false;
+}
+
+function refreshSliderMenu(preview, changed = false) {
+  if (changed) menuSlidersDirty = true;
+  if (menuSlidersDirty && (!preview || !menuOpen)) rebuildMenus();
 }
 
 function showAbout() {
@@ -437,8 +500,7 @@ function showAbout() {
 }
 
 function iconImage() {
-  const img = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'icon.png'));
-  return img.isEmpty() ? nativeImage.createEmpty() : img;
+  return appIcon ??= nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'icon.png'));
 }
 
 function createTray() {
@@ -455,7 +517,7 @@ function openStats() {
   statsWin = new BrowserWindow({
     width: 440, height: 560, useContentSize: true, resizable: false, maximizable: false, title: S().statsTitle,
     icon: iconImage(), autoHideMenuBar: true, backgroundColor: '#fff9f2',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false, devTools: DEV },
   });
   statsWin.setMenu(null);
   statsWin.loadFile(path.join(__dirname, '..', 'renderer', 'stats.html'));
@@ -466,7 +528,13 @@ function closeMenu() {
   held.clear(); // a key-up that happened while the panel had focus can never leave a key stuck
   if (!menuOpen) return;
   menuOpen = false;
-  if (menuWin?.isVisible()) menuWin.hide();
+  refreshSliderMenu(false);
+  if (!menuWin || menuWin.isDestroyed()) return;
+  if (menuWin.isVisible()) menuWin.hide();
+  menuDestroyTimer = setTimeout(() => {
+    menuDestroyTimer = null;
+    if (!menuOpen) menuWin?.destroy();
+  }, 60000);
 }
 
 function openMenu() {
@@ -480,8 +548,9 @@ function openMenu() {
     y: Math.max(area.y, Math.min(cursor.y, area.y + area.height - height)),
     width, height,
   };
+  clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
   menuOpen = true;
-  if (menuWin) {
+  if (menuWin && !menuWin.isDestroyed()) {
     menuWin.setBounds(bounds);
     if (!menuWin.isVisible() && !menuWin.webContents.isLoadingMainFrame()) menuWin.webContents.send('menu-open');
     return;
@@ -506,13 +575,20 @@ function openMenu() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
+      devTools: DEV,
     },
   });
   menuWin = panel;
   panel.setMenu(null);
   panel.setAlwaysOnTop(true, 'screen-saver');
   panel.on('blur', closeMenu);
-  panel.on('closed', () => { menuWin = null; menuOpen = false; });
+  panel.on('closed', () => {
+    if (menuWin !== panel) return;
+    clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
+    menuWin = null; menuOpen = false;
+    refreshSliderMenu(false);
+  });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key !== 'Escape' || (input.type !== 'keyDown' && input.type !== 'rawKeyDown')) return;
     e.preventDefault();
@@ -527,7 +603,7 @@ function openMenu() {
   });
 }
 
-function setMenuSetting({ key, value }) {
+function setMenuSetting({ key, value, preview }) {
   if (MENU_TOGGLES.includes(key)) {
     if (typeof value !== 'boolean' || !!settings.get(key) === value) return;
     toggleSetting(key);
@@ -537,12 +613,16 @@ function setMenuSetting({ key, value }) {
 
   switch (key) {
     case 'scale':
-      if (Number.isFinite(value)) setScale(value);
+      if (Number.isFinite(value)) setScale(value, preview === true);
       return;
-    case 'volume':
+    case 'volume': {
       if (!Number.isFinite(value)) return;
       value = Math.max(0, Math.min(1, value));
-      break;
+      const changed = settings.get(key) !== value;
+      if (changed) { settings.set(key, value); pushSettings(); }
+      refreshSliderMenu(preview === true, changed);
+      return;
+    }
     case 'kbTheme':
       if (typeof value !== 'string' || !Object.hasOwn(S().kbThemes, value)) return;
       break;
@@ -551,7 +631,7 @@ function setMenuSetting({ key, value }) {
       break;
     case 'autoStart':
       if (typeof value !== 'boolean') return;
-      app.setLoginItemSettings({ openAtLogin: value, path: exePath(), args: loginArgs() });
+      setAutoStart(value);
       pushSettings();
       rebuildMenus();
       return;
@@ -580,8 +660,9 @@ function setupIpc() {
   ipcMain.on('set-ignore', (e, v) => { if (fromPet(e)) setIgnore(!!v); });
   ipcMain.on('drag-start', (e) => {
     if (!fromPet(e)) return;
-    if (!win) return;
-    drag = { start: screen.getCursorScreenPoint(), win: win.getBounds(), moved: false };
+    drag = { start: screen.getCursorScreenPoint(), win: winBounds, moved: false };
+    stopCursorPoll();
+    pollCursor();
   });
   ipcMain.handle('drag-end', (e) => (fromPet(e) ? endDrag() : false));
   ipcMain.on('scale-step', (e, dir) => { if (fromPet(e)) setScale(settings.get('scale') * (dir > 0 ? 1.08 : 1 / 1.08)); });
@@ -606,7 +687,7 @@ function setupIpc() {
   });
   ipcMain.handle('get-settings', (e) => {
     const data = { ...settings.data };
-    if (fromMenu(e)) data.autoStart = app.getLoginItemSettings({ path: exePath(), args: loginArgs() }).openAtLogin;
+    if (fromMenu(e)) data.autoStart = autoStart;
     return data;
   });
 }
@@ -620,6 +701,7 @@ app.whenReady().then(() => {
   settings = new JsonStore(path.join(dir, 'settings.json'), DEFAULT_SETTINGS);
   if (!SKINS.includes(settings.get('skin'))) settings.set('skin', SKINS[0]);
   stats = new Stats(path.join(dir, 'stats.json'));
+  autoStart = app.getLoginItemSettings({ path: exePath(), args: loginArgs() }).openAtLogin;
 
   setupIpc();
   createWindow();
@@ -628,16 +710,29 @@ app.whenReady().then(() => {
   globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (process.argv.includes('--stats')) openStats();
   setInterval(reminderTick, 60 * 1000);
-  setInterval(rebuildMenus, 60 * 1000); // refresh "today" line
-  screen.on('display-removed', () => { if (win) win.setBounds(clampToScreen(win.getBounds())); });
+  setInterval(() => rebuildMenus(true), 60 * 1000); // refresh "today" line
+  screen.on('display-added', cacheWindowBounds);
+  screen.on('display-metrics-changed', cacheWindowBounds);
+  screen.on('display-removed', () => {
+    cacheWindowBounds();
+    if (win) setWindowBounds(clampToScreen(winBounds));
+  });
 });
 
 app.on('window-all-closed', (e) => e.preventDefault());
 
-app.on('will-quit', () => {
+app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
-  clearInterval(cursorTimer);
-  try { if (hook && hookRunning) hook.stop(); } catch (_) { /* ignore */ }
-  if (settings) settings.save(true);
-  if (stats) stats.save(true);
+  stopCursorPoll();
+  clearTimeout(menuDestroyTimer);
+  try { if (hook && hookRunning) { hook.stop(); hookRunning = false; } } catch (_) { /* ignore */ }
+  const writes = [settings?.pendingWrite, stats?.pendingWrite].filter(Boolean);
+  if (writes.length) {
+    // Finish any in-flight rename before writing the final snapshot synchronously.
+    e.preventDefault();
+    Promise.all(writes).then(() => app.quit());
+    return;
+  }
+  settings?.save(true);
+  stats?.save(true);
 });

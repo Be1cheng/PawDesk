@@ -1,7 +1,7 @@
 {
   "name": "paw-desk",
   "productName": "PawDesk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A playful desktop pet cat that types along with your keyboard and mouse. 一只陪你敲键盘的桌面猫。",
   "main": "src/main/main.js",
   "author": "Be1cheng",
@@ -48,13 +48,19 @@
       "assets/**/*",
       "!assets/cats/*/rig.json",
       "LICENSE",
-      "package.json"
+      "package.json",
+      "!**/*.{md,map,d.ts}",
+      "!node_modules/uiohook-napi/binding.gyp",
+      "!node_modules/uiohook-napi/{src,libuiohook}/**"
     ],
-    "asarUnpack": [
-      "node_modules/uiohook-napi/**/*"
-    ],
+    "asar": {
+      "smartUnpack": false
+    },
     "win": {
       "icon": "assets/icon.png",
+      "asarUnpack": [
+        "node_modules/uiohook-napi/prebuilds/win32-${arch}/uiohook-napi.node"
+      ],
       "target": [
         {
           "target": "nsis",
@@ -76,8 +82,7 @@
         "!assets/cats/*/rig.json",
         "LICENSE",
         "package.json",
-        "!node_modules/uiohook-napi/prebuilds/{darwin-*,linux-*,win32-arm64}/**",
-        "!node_modules/uiohook-napi/{src,libuiohook}/**"
+        "!node_modules/uiohook-napi/prebuilds/{darwin-*,linux-*,win32-arm64,win32-ia32}/**"
       ]
     },
     "nsis": {
@@ -91,6 +96,9 @@
     },
     "mac": {
       "icon": "assets/icon.png",
+      "asarUnpack": [
+        "node_modules/uiohook-napi/prebuilds/darwin-${arch}/uiohook-napi.node"
+      ],
       "target": [
         "dmg"
       ],
@@ -98,6 +106,9 @@
     },
     "linux": {
       "icon": "assets/icon.png",
+      "asarUnpack": [
+        "node_modules/uiohook-napi/prebuilds/linux-${arch}/uiohook-napi.node"
+      ],
       "target": [
         "AppImage"
       ]

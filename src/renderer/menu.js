@@ -26,8 +26,10 @@
   let theme = 'latte';
   let today;
   let refreshId = 0;
+  let rangeFrame = null;
+  const pendingRanges = new Map();
 
-  const set = (key, value) => paw.send('menu-setting', { key, value });
+  const set = (key, value, preview = false) => paw.send('menu-setting', { key, value, preview });
 
   function selectTheme(key) {
     theme = themes.has(key) ? key : 'latte';
@@ -85,14 +87,27 @@
     input.setAttribute('aria-valuetext', percent);
   }
 
-  scale.addEventListener('input', () => {
-    renderRange(scale);
-    set('scale', scale.valueAsNumber / 100);
-  });
-  volume.addEventListener('input', () => {
-    renderRange(volume);
-    set('volume', volume.valueAsNumber / 100);
-  });
+  function flushRanges() {
+    if (rangeFrame !== null) cancelAnimationFrame(rangeFrame);
+    rangeFrame = null;
+    for (const [key, value] of pendingRanges) set(key, value, true);
+    pendingRanges.clear();
+  }
+
+  for (const input of [scale, volume]) {
+    input.addEventListener('input', () => {
+      renderRange(input);
+      pendingRanges.set(input.id, input.valueAsNumber / 100);
+      if (rangeFrame === null) rangeFrame = requestAnimationFrame(flushRanges);
+    });
+    input.addEventListener('change', () => {
+      pendingRanges.delete(input.id);
+      set(input.id, input.valueAsNumber / 100);
+    });
+  }
+  // A hidden panel may stop receiving animation frames before its last preview is sent.
+  window.addEventListener('blur', flushRanges);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushRanges(); });
 
   function setMoreOpen(open) {
     more.setAttribute('aria-expanded', open);

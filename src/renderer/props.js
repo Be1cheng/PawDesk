@@ -15,8 +15,8 @@
     return ok(i) ? i : img(`${kind}_latte`, base);
   }
   const ok = (i) => i && i.complete && i.naturalWidth > 0;
-  const MOUSE_H = 36;  // on-screen height of the mouse, logical px
-  const PAD_W = 72;    // on-screen width of the pad
+  const MOUSE_H = 46;  // on-screen height of the mouse, logical px
+  const PAD_W = 86;    // on-screen width of the pad
 
   // pad: lies flat under the mouse's resting spot
   function drawPad(ctx, home, base, th) {

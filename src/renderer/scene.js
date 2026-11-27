@@ -8,7 +8,7 @@
   // the keyboard sits under the cat's left paw side; the mouse is on the cat's right (the viewer's left)
   const KQ = { tl: { x: 152, y: 320 }, tr: { x: 316, y: 320 }, br: { x: 330, y: 382 }, bl: { x: 138, y: 382 } };
   const KB_DEPTH = 9;
-  const MOUSE = { x: 100, y: 344 }; // right under the cat's right paw: it can rest there naturally
+  const MOUSE = { x: 114, y: 343 }; // right under the cat's right paw: it can rest there naturally
   const CX = 216; // the cat sits between the mouse and the keyboard, a little toward the keyboard
 
   /* ---------------- helpers */
@@ -589,7 +589,7 @@
       if (x >= xl && x <= xr) return 'keyboard';
     }
     if (inEll(R.bx, R.hy + R.hry + 40, 72, 58)) return 'body';
-    if (st.showMouse && inEll(MOUSE.x, MOUSE.y + 4, 32, 20)) return 'mouse';
+    if (st.showMouse && inEll(MOUSE.x, MOUSE.y + 2, 40, 26)) return 'mouse';
     return null;
   }
   function keyAt(x, y) {

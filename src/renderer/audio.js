@@ -3,19 +3,35 @@
 (function (root) {
   let ac = null, master = null, purrNode = null;
   const opts = { volume: 0.6, meow: true, keys: false };
+  const activeClips = new Set();
+  let idleTimer = null, effectEnd = 0, suspending = false;
 
-  function ctx() {
+  function scheduleSuspend() {
+    clearTimeout(idleTimer); idleTimer = null;
+    if (!ac || activeClips.size || (purrEl && !purrEl.paused)) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (ac.state !== 'running') return;
+      suspending = true;
+      ac.suspend().catch(() => {}).finally(() => { suspending = false; });
+    }, 5000 + Math.max(0, effectEnd - ac.currentTime) * 1000);
+  }
+
+  function ctx(duration) {
     if (!ac) {
       ac = new (window.AudioContext || window.webkitAudioContext)();
       master = ac.createGain(); master.gain.value = opts.volume; master.connect(ac.destination);
     }
-    if (ac.state === 'suspended') ac.resume();
+    if (suspending || ac.state === 'suspended') ac.resume().catch(() => {});
+    effectEnd = Math.max(effectEnd, ac.currentTime + duration);
+    scheduleSuspend();
     return ac;
   }
-  function noiseBuffer(sec) {
-    const a = ctx(); const b = a.createBuffer(1, Math.floor(a.sampleRate * sec), a.sampleRate);
+  function noiseBuffer(a) {
+    if (nb) return nb;
+    const b = a.createBuffer(1, a.sampleRate, a.sampleRate);
     const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    return b;
+    return (nb = b);
   }
   let nb = null;
   const base = '../../assets/sounds/';
@@ -39,9 +55,9 @@
     },
     key(accent) {
       if (!opts.keys) return;
-      const a = ctx(); if (!nb) nb = noiseBuffer(0.2);
+      const a = ctx(0.07);
       const t = a.currentTime;
-      const src = a.createBufferSource(); src.buffer = nb;
+      const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
       const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = (accent ? 1800 : 3200) + Math.random() * 900; bp.Q.value = 3;
       const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
       src.connect(bp).connect(g).connect(master); src.start(t, Math.random() * 0.1, 0.07);
@@ -61,46 +77,56 @@
       el.preservesPitch = false;
       el.playbackRate = (kind === 'long' ? 0.86 : kind === 'short' ? 1.1 : 1) * (0.94 + Math.random() * 0.14);
       el.volume = Math.min(1, opts.volume * 0.75);
-      el.play().catch(() => {});
+      const done = () => { activeClips.delete(el); scheduleSuspend(); };
+      el.onended = el.onerror = done;
+      activeClips.add(el);
+      scheduleSuspend();
+      el.play().catch(done);
     },
     // a real purr loop that fades in and out softly
     purr(on) {
-      if (on && !opts.meow) return;
+      if (on ? !opts.meow : !purrEl) return;
       if (!purrEl) { purrEl = new window.Audio(base + 'purr.ogg'); purrEl.loop = true; purrEl.volume = 0; }
       purrWant = on ? Math.min(1, opts.volume * 0.55) : 0;
-      if (on && purrEl.paused) purrEl.play().catch(() => {});
+      if (on && purrEl.paused) {
+        purrEl.play().catch(scheduleSuspend);
+        scheduleSuspend();
+      }
       if (!purrFade) purrFade = setInterval(() => {
         const v = purrEl.volume + (purrWant - purrEl.volume) * 0.18;
         purrEl.volume = Math.max(0, Math.min(1, Math.abs(v - purrWant) < 0.01 ? purrWant : v));
-        if (purrEl.volume === purrWant) { clearInterval(purrFade); purrFade = null; if (!purrWant) purrEl.pause(); }
+        if (purrEl.volume === purrWant) {
+          clearInterval(purrFade); purrFade = null;
+          if (!purrWant) { purrEl.pause(); scheduleSuspend(); }
+        }
       }, 40);
     },
     squeak() {
       if (!opts.meow) return;
-      const a = ctx(); const t = a.currentTime;
+      const a = ctx(0.13); const t = a.currentTime;
       const o = a.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(2600, t + 0.08);
       const g = a.createGain(); g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
       o.connect(g).connect(master); o.start(t); o.stop(t + 0.13);
     },
     chomp() {
       if (!opts.meow) return;
-      const a = ctx(); const t = a.currentTime; if (!nb) nb = noiseBuffer(0.2);
-      const src = a.createBufferSource(); src.buffer = nb;
+      const a = ctx(0.1); const t = a.currentTime;
+      const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
       const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
       const g = a.createGain(); g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
       src.connect(lp).connect(g).connect(master); src.start(t, 0, 0.1);
     },
     hiss() {
       if (!opts.meow) return;
-      const a = ctx(); const t = a.currentTime;
-      const src = a.createBufferSource(); src.buffer = noiseBuffer(1);
+      const a = ctx(0.95); const t = a.currentTime;
+      const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
       const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
       const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 0.08); g.gain.setValueAtTime(0.5, t + 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
-      src.connect(hp).connect(g).connect(master); src.start(t); src.stop(t + 0.95);
+      src.connect(hp).connect(g).connect(master); src.start(t, Math.random() * 0.05); src.stop(t + 0.95);
     },
     pop() {
       if (!opts.meow) return;
-      const a = ctx(); const t = a.currentTime;
+      const a = ctx(0.11); const t = a.currentTime;
       const o = a.createOscillator(); o.type = 'sine';
       o.frequency.setValueAtTime(380 + Math.random() * 60, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.025); o.frequency.exponentialRampToValueAtTime(260, t + 0.08);
       const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.45, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);

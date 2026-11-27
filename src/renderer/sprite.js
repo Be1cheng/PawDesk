@@ -156,9 +156,7 @@
     ctx.beginPath(); ctx.moveTo(cx - rx, top); ctx.lineTo(cx + rx, top); ctx.lineTo(cx + rx, edge - sag * 0.3 + ry * 0.12);
     ctx.quadraticCurveTo(cx, edge + sag + ry * 0.12, cx - rx, edge - sag * 0.3 + ry * 0.12); ctx.closePath(); ctx.fill();
     // the lid itself
-    const g = ctx.createLinearGradient(0, top, 0, edge + sag);
-    g.addColorStop(0, col); g.addColorStop(1, col);
-    ctx.fillStyle = g;
+    ctx.fillStyle = col;
     ctx.beginPath(); ctx.moveTo(cx - rx, top); ctx.lineTo(cx + rx, top); ctx.lineTo(cx + rx, edge - sag * 0.3);
     ctx.quadraticCurveTo(cx, edge + sag, cx - rx, edge - sag * 0.3); ctx.closePath(); ctx.fill();
     // lash line
@@ -195,6 +193,69 @@
    * drawn as one piece from the shoulder to the wrist, rotated toward the paw and scaled along its
    * length; the paw is drawn rigid at the end with a softer wrist angle, a touch bigger when lifted
    * (closer to the viewer) and squashed a little when it presses a key. */
+  /* ---------------- toes: the paw's four toes are drawn one by one, so each can curl or reach out like a finger.
+   * top = source row where the toes start, cuts = the creases between them (source x). */
+  const TOES = { l: { top: 922, cuts: [340, 377, 419] }, r: { top: 923, cuts: [505, 547, 586] } };
+  function toeKit(e, side, im) {
+    const key = 'toes_' + side;
+    if (e[key] !== undefined) return e[key];
+    const L = e.rig.legs[side], T = L.toes || TOES[side];
+    if (!ok(im) || !T || typeof document === 'undefined') return null;
+    const [x0, y0, x1, y1] = L.box, sxp = im.naturalWidth / (x1 - x0);
+    const xs = [x0, ...T.cuts, x1], toes = [];
+    for (let i = 0; i < xs.length - 1; i++) {
+      const a = xs[i] - (i ? 1.5 : 0), b = xs[i + 1] + (i < xs.length - 2 ? 1.5 : 0); // overlap neighbours: no hairline gaps
+      const r = { a, b, sx: (a - x0) * sxp, sy: (T.top - y0) * sxp, sw: (b - a) * sxp, sh: (y1 - T.top) * sxp };
+      // each toe is cut out with a round-bottomed "U" so a toe that sticks out past its neighbours has round
+      // sides, not the straight edges of the slice; plus a pre-shaded copy for the curled pose
+      // (the knuckle catches the light, the tucked tip falls into soft shadow)
+      const mk = (shade) => {
+        const cv = document.createElement('canvas'), w = Math.ceil(r.sw), h = Math.ceil(r.sh);
+        cv.width = w; cv.height = h;
+        const g = cv.getContext('2d');
+        g.drawImage(im, r.sx, r.sy, r.sw, r.sh, 0, 0, r.sw, r.sh);
+        g.globalCompositeOperation = 'destination-in';
+        const my = h * 0.4;
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, my);
+        g.ellipse(w / 2, my, w / 2, h - my, 0, 0, Math.PI); g.closePath(); g.fill();
+        if (shade) {
+          g.globalCompositeOperation = 'source-atop';
+          // a soft round highlight on the knuckle (not a band), and the tucked tip slightly in shadow
+          const kn = g.createRadialGradient(w / 2, h * 0.36, 0, w / 2, h * 0.36, w * 0.55);
+          kn.addColorStop(0, 'rgba(255,236,218,0.24)'); kn.addColorStop(1, 'rgba(255,236,218,0)');
+          g.fillStyle = kn; g.fillRect(0, 0, w, h);
+          const tip = g.createLinearGradient(0, h * 0.55, 0, h);
+          tip.addColorStop(0, 'rgba(50,25,14,0)'); tip.addColorStop(1, 'rgba(50,25,14,0.24)');
+          g.fillStyle = tip; g.fillRect(0, 0, w, h);
+        }
+        return cv;
+      };
+      r.img = mk(false); r.curl = mk(true);
+      toes.push(r);
+    }
+    return (e[key] = { top: T.top, toes });
+  }
+  // paw.toes[i]: >0 curls toe i under (shorter, knuckle up), <0 reaches it out (longer); paw.splay spreads them
+  function drawToes(ctx, im, kit, paw, cx, pawTop, y1, K) {
+    const n = kit.toes.length, c = paw.toes || [], sp = paw.splay || 0, act = paw.finger;
+    const y = (kit.top - pawTop) * K, h0 = (y1 - kit.top) * K;
+    const order = [];
+    for (let i = 0; i < n; i++) if (i !== act) order.push(i);
+    if (act >= 0 && act < n) order.push(act);              // the working toe on top
+    for (const i of order) {
+      const t = kit.toes[i], ci = c[i] || 0;
+      let s = ci >= 0 ? 1 - 0.42 * Math.min(1, ci) : 1 + 0.14 * Math.min(1, -ci);
+      let w = (t.b - t.a) * K;
+      if (i === act && paw.press > 0.05) { s *= 1 - 0.1 * paw.press; w *= 1 + 0.12 * paw.press; } // the toe tip flattens on the key
+      const off = (i - (n - 1) / 2) / ((n - 1) / 2);         // -1 (outer left) .. 1
+      ctx.save();
+      ctx.translate(((t.a + t.b) / 2 - cx) * K + off * sp * 1.6, y);
+      ctx.rotate(off * sp * 0.16);
+      ctx.drawImage(t.img, -w / 2, 0, w, h0 * s);
+      if (ci > 0.02) { ctx.globalAlpha = Math.min(1, ci * 1.4); ctx.drawImage(t.curl, -w / 2, 0, w, h0 * s); }
+      ctx.restore();
+    }
+  }
   function drawLeg(ctx, e, X, side, paw) {
     const L = e.rig.legs[side];
     const im = side === 'l' ? e.legL : e.legR;
@@ -210,17 +271,24 @@
     let dx = paw.x - Sh.x, dy = paw.y - paw.z - Sh.y;
     let d = Math.hypot(dx, dy);
     if (d < 1) { dx = 0; dy = 1; d = 1; }
-    const len = Math.max(legLen * 0.58, Math.min(legLen * 1.22, d)); // foreshorten / stretch a little
+    const len = Math.max(legLen * 0.58, Math.min(legLen * 1.32, d)); // foreshorten / stretch a little
     const ang = Math.atan2(dy, dx) - Math.PI / 2;            // 0 = straight down
     const k = (len - pawLen) / (legLen - pawLen);            // length scale of the upper leg
     const lift = Math.max(0, Math.min(1, (paw.z || 0) / 14));
     const pr = paw.press || 0;
     const W = { x: Sh.x - Math.sin(ang) * wrist * k, y: Sh.y + Math.cos(ang) * wrist * k };
-    // the paw first: same angle as the leg (no kink at the wrist), a touch bigger when lifted, squash on press
+    // the paw first, a touch bigger when lifted, squash on press. The wrist can bend (paw.wrist 0..1 turns
+    // the paw back toward pointing straight down, e.g. to lay it flat on the mouse); a collar of wrist fur
+    // under the leg fills the outer side of the bend, so it never opens a gap.
     const sc = 1 + lift * 0.08;
-    ctx.save(); ctx.translate(W.x, W.y); ctx.rotate(ang);
+    const angP = ang * (1 - Math.max(0, Math.min(0.8, paw.wrist || 0)));
+    ctx.save(); ctx.translate(W.x, W.y); ctx.rotate(angP);
     ctx.scale(sc * (1 + pr * 0.06), sc * (1 - pr * 0.12));
-    ctx.drawImage(im, 0, (L.pawTop - y0) * sxp, im.naturalWidth, (y1 - L.pawTop) * sxp, (x0 - cx) * K, 0, (x1 - x0) * K, (y1 - L.pawTop) * K);
+    const kit = toeKit(e, side, im);
+    const COL = Math.abs(angP - ang) > 0.02 ? 22 : 0;          // source px of wrist fur drawn above the paw
+    const palmEnd = kit ? kit.top + 2 : y1;
+    ctx.drawImage(im, 0, (L.pawTop - COL - y0) * sxp, im.naturalWidth, (palmEnd - L.pawTop + COL) * sxp, (x0 - cx) * K, -COL * K, (x1 - x0) * K, (palmEnd - L.pawTop + COL) * K);
+    if (kit) drawToes(ctx, im, kit, paw, cx, L.pawTop, y1, K);
     ctx.restore();
     // then the leg on top, reaching a few px down over the paw so the fur covers the joint (no seam)
     const OV = 7;                                            // source px of overlap past the wrist

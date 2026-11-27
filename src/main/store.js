@@ -26,10 +26,16 @@ const DEFAULT_SETTINGS = {
 };
 
 class JsonStore {
-  constructor(file, defaults) {
+  constructor(file, defaults, delay = 2000, indent = 2) {
     this.file = file;
+    this.tmp = file + '.tmp';
+    this.delay = delay;
+    this.indent = indent;
     this.data = { ...defaults };
     this.timer = null;
+    this.pendingWrite = null;
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); }
+    catch (e) { console.error('[store] mkdir failed', e.message); }
     try {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (raw && typeof raw === 'object') this.data = { ...defaults, ...raw };
@@ -38,19 +44,29 @@ class JsonStore {
   get(k) { return this.data[k]; }
   set(k, v) { this.data[k] = v; this.save(); }
   save(immediate = false) {
-    // throttle (not debounce): continuous typing can't postpone the write forever
-    if (!immediate && this.timer) return;
-    clearTimeout(this.timer);
-    const write = () => {
+    if (immediate) {
+      clearTimeout(this.timer); this.timer = null;
+      // The quit handler waits for pending async writes before calling this.
       try {
-        fs.mkdirSync(path.dirname(this.file), { recursive: true });
-        const tmp = this.file + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
-        fs.renameSync(tmp, this.file);
+        fs.writeFileSync(this.tmp, JSON.stringify(this.data, null, this.indent));
+        fs.renameSync(this.tmp, this.file);
       } catch (e) { console.error('[store] save failed', e.message); }
-      this.timer = null; // a failed write (file briefly locked) must not block every later save
-    };
-    if (immediate) write(); else this.timer = setTimeout(write, 2000);
+      return;
+    }
+    // Continuous typing still gets a periodic save.
+    if (this.timer) return;
+    this.timer = setTimeout(async () => {
+      this.timer = null;
+      const write = async () => {
+        try {
+          await fs.promises.writeFile(this.tmp, JSON.stringify(this.data, null, this.indent));
+          await fs.promises.rename(this.tmp, this.file);
+        } catch (e) { console.error('[store] save failed', e.message); }
+      };
+      const pending = this.pendingWrite = this.pendingWrite ? this.pendingWrite.then(write) : write();
+      await pending;
+      if (this.pendingWrite === pending) this.pendingWrite = null;
+    }, this.delay);
   }
 }
 
@@ -62,7 +78,10 @@ function dayKey(d = new Date()) {
 /** Statistics: only counts. Never stores which keys were pressed. */
 class Stats extends JsonStore {
   constructor(file) {
-    super(file, { totalKeys: 0, totalClicks: 0, days: {} });
+    super(file, { totalKeys: 0, totalClicks: 0, days: {} }, 15000, 0);
+    this.dayStart = 0;
+    this.nextMidnight = 0;
+    this.todayKey = null;
     // a hand-edited or damaged file must never break startup
     if (!this.data.days || typeof this.data.days !== 'object' || Array.isArray(this.data.days)) this.data.days = {};
     for (const k of ['totalKeys', 'totalClicks']) if (!Number.isFinite(this.data[k])) this.data[k] = 0;
@@ -70,7 +89,12 @@ class Stats extends JsonStore {
     this.lastActive = 0;
   }
   today() {
-    const k = dayKey();
+    const now = Date.now();
+    if (now >= this.dayStart && now < this.nextMidnight) return this.data.days[this.todayKey];
+    const day = new Date(now), k = dayKey(day);
+    this.nextMidnight = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+    this.dayStart = day.setHours(0, 0, 0, 0);
+    this.todayKey = k;
     if (!this.data.days[k]) {
       this.data.days[k] = { keys: 0, clicks: 0, bestKpm: 0, activeSec: 0 };
       // keep 60 days
