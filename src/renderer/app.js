@@ -430,7 +430,6 @@
       wrist = 0.55; rate = 40;
       const ws = tn - (st.mouse.wheelT ?? -9);
       if (ws < 0.5) { // scrolling: the inner toe rolls the wheel in strokes (about three notches each), then lifts back
-        if (ws < 0.18) st.mouse.wheelPh = (st.mouse.wheelPh || 0) + dt * 3.2;
         const u = (st.mouse.wheelPh || 0) % 1, fade = Math.min(1, (0.5 - ws) / 0.2);
         const pull = u < 0.8 ? u / 0.8 : 1 - (u - 0.8) / 0.2;       // drag along the wheel, then a quick return
         const stroke = st.mouse.wheelDir > 0 ? -0.95 + 1.95 * pull : 1 - 1.95 * pull; // down: pull the toe in; up: push it out
@@ -730,6 +729,11 @@
       if (!h.size && st.keysDown[cap]) capUp(cap);
     }
     st.mouse.l = approach(st.mouse.l, 0, 8, dt); st.mouse.r = approach(st.mouse.r, 0, 8, dt);
+    { // scrolling: the wheel phase runs while notches keep coming; scrollA fades the on-screen cues in and out
+      const ws = tn - (st.mouse.wheelT ?? -9);
+      if (ws < 0.18) st.mouse.wheelPh = (st.mouse.wheelPh || 0) + dt * 3.2;
+      st.mouse.scrollA = approach(st.mouse.scrollA || 0, ws < 0.3 ? 1 : 0, ws < 0.3 ? 14 : 5, dt);
+    }
     st.hand.ox = approach(st.hand.ox, 0, 1.6, dt); st.hand.oy = approach(st.hand.oy, 0, 1.6, dt);
     { // grip: while the paw sits on the mouse, the mouse goes wherever the paw pushes it (never the other way round)
       const p = st.paws[0], m = S.mousePos(st);

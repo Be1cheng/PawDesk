@@ -58,6 +58,19 @@
     };
     glow(1, st.mouse.l);   // the cat's left button is on the viewer's right
     glow(-1, st.mouse.r);
+    const sa = st.mouse.scrollA || 0;
+    if (sa > 0.02) {
+      const dir = st.mouse.wheelDir > 0 ? 1 : -1, ph = (st.mouse.wheelPh || 0) * 3;
+      // the wheel itself rolls: light ridges slide across it in the scroll direction
+      const wx = w * 0.006, wy = -h * 0.242, ww = w * 0.055, wh = h * 0.08;
+      ctx.save(); ctx.beginPath(); ctx.ellipse(wx, wy, ww, wh, 0, 0, Math.PI * 2); ctx.clip();
+      ctx.globalAlpha = sa * 0.85; ctx.strokeStyle = '#fff6e8'; ctx.lineWidth = Math.max(0.7, h * 0.022);
+      for (let k = -2; k <= 2; k++) {
+        const yy = wy + (k + ((ph * dir) % 1 + 1) % 1) * wh * 0.62;
+        ctx.beginPath(); ctx.moveTo(wx - ww, yy); ctx.lineTo(wx + ww, yy); ctx.stroke();
+      }
+      ctx.restore();
+    }
     ctx.restore();
     return true;
   }
