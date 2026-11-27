@@ -46,7 +46,7 @@
     const pivot = { x: R.bx, y: o.y + 960 * K };                    // the seat
     const lean = (st.lean || 0) + (st.sway || 0);
     const dx = (st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5;
-    const dy = (st.bob || 0) * 0.9 + (st.crouch || 0) * 7;
+    const dy = (st.bob || 0) * 0.9 + (st.crouch || 0) * 7 + (st.reach || 0) * 9; // leans in for the front row
     const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05, sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07;
     const c = Math.cos(lean), s = Math.sin(lean);
     return {
@@ -231,6 +231,16 @@
         return cv;
       };
       r.img = mk(false); r.curl = mk(true);
+      { // where this toe's art really ends: the claw comes out there (the slice is wider than the toe)
+        const cv = r.img, g = cv.getContext('2d'), w = cv.width, h = cv.height;
+        let px = null; try { px = g.getImageData(0, 0, w, h).data; } catch (_) { /* tainted: fall back to the centre */ }
+        r.tipX = 0.5; r.tipY = 1;
+        if (px) for (let y = h - 1; y >= 0; y--) {
+          let sx = 0, n = 0;
+          for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 160) { sx += x; n++; }
+          if (n >= Math.max(2, w * 0.12)) { r.tipX = (sx / n + 0.5) / w; r.tipY = (y + 1) / h; break; }
+        }
+      }
       toes.push(r);
     }
     return (e[key] = { top: T.top, toes });
@@ -242,17 +252,32 @@
     const order = [];
     for (let i = 0; i < n; i++) if (i !== act) order.push(i);
     if (act >= 0 && act < n) order.push(act);              // the working toe on top
-    for (const i of order) {
+    const pose = order.map((i) => {
       const t = kit.toes[i], ci = c[i] || 0;
       let s = ci >= 0 ? 1 - 0.42 * Math.min(1, ci) : 1 + 0.14 * Math.min(1, -ci);
       let w = (t.b - t.a) * K;
       if (i === act && paw.press > 0.05) { s *= 1 - 0.1 * paw.press; w *= 1 + 0.12 * paw.press; } // the toe tip flattens on the key
       const off = (i - (n - 1) / 2) / ((n - 1) / 2);         // -1 (outer left) .. 1
-      ctx.save();
-      ctx.translate(((t.a + t.b) / 2 - cx) * K + off * sp * 1.6, y);
-      ctx.rotate(off * sp * 0.16);
-      ctx.drawImage(t.img, -w / 2, 0, w, h0 * s);
-      if (ci > 0.02) { ctx.globalAlpha = Math.min(1, ci * 1.4); ctx.drawImage(t.curl, -w / 2, 0, w, h0 * s); }
+      return { t, ci, s, w, x: ((t.a + t.b) / 2 - cx) * K + off * sp * 1.6, r: off * sp * 0.16 };
+    });
+    for (const q of pose) {
+      ctx.save(); ctx.translate(q.x, y); ctx.rotate(q.r);
+      ctx.drawImage(q.t.img, -q.w / 2, 0, q.w, h0 * q.s);
+      if (q.ci > 0.02) { ctx.globalAlpha = Math.min(1, q.ci * 1.4); ctx.drawImage(q.t.curl, -q.w / 2, 0, q.w, h0 * q.s); }
+      ctx.restore();
+    }
+    // claws last, each clipped to below its own toe tip: only the little point poking out ever shows (never a
+    // streak between toes). A bit more when a toe reaches out, none when it curls (cats sheathe them)
+    for (const q of pose) {
+      const claw = Math.max(0, Math.min(1, 0.55 - q.ci * 1.2));
+      if (claw < 0.03) continue;
+      const yb = h0 * q.s * q.t.tipY, cw = q.w * 0.16, cl = q.w * (0.14 + 0.12 * claw);
+      ctx.save(); ctx.translate(q.x, y); ctx.rotate(q.r); ctx.translate((q.t.tipX - 0.5) * q.w, 0);
+      ctx.beginPath(); ctx.rect(-cw, yb - 0.6, cw * 2, cl * 2); ctx.clip();
+      ctx.globalAlpha = Math.min(1, claw * 1.6);
+      ctx.beginPath(); ctx.moveTo(-cw / 2, yb - cl * 0.5); ctx.quadraticCurveTo(-cw * 0.35, yb + cl * 0.35, cw * 0.08, yb + cl * 0.7);
+      ctx.quadraticCurveTo(cw * 0.3, yb + cl * 0.05, cw / 2, yb - cl * 0.5); ctx.closePath();
+      ctx.fillStyle = '#f6eee6'; ctx.fill(); ctx.lineWidth = Math.max(0.5, q.w * 0.025); ctx.strokeStyle = 'rgba(120,88,72,0.45)'; ctx.stroke();
       ctx.restore();
     }
   }
@@ -271,19 +296,26 @@
     let dx = paw.x - Sh.x, dy = paw.y - paw.z - Sh.y;
     let d = Math.hypot(dx, dy);
     if (d < 1) { dx = 0; dy = 1; d = 1; }
-    const len = Math.max(legLen * 0.58, Math.min(legLen * 1.32, d)); // foreshorten / stretch a little
-    const ang = Math.atan2(dy, dx) - Math.PI / 2;            // 0 = straight down
-    const k = (len - pawLen) / (legLen - pawLen);            // length scale of the upper leg
+    const len = Math.max(legLen * 0.58, Math.min(legLen * 1.36, d)); // foreshorten / stretch a little
+    const aim = Math.atan2(dy, dx) - Math.PI / 2;            // 0 = straight down
     const lift = Math.max(0, Math.min(1, (paw.z || 0) / 14));
     const pr = paw.press || 0;
-    const W = { x: Sh.x - Math.sin(ang) * wrist * k, y: Sh.y + Math.cos(ang) * wrist * k };
+    // The paw keeps its own angle (a bent wrist points it more straight down), so hang it from the target
+    // backwards: the wrist sits one paw-length above the target along the paw, and the forearm reaches
+    // the wrist. With a straight wrist this is exactly the old single-line arm.
+    const angP = aim * (1 - Math.max(0, Math.min(0.8, paw.wrist || 0)));
+    const T = { x: Sh.x + dx / d * len, y: Sh.y + dy / d * len };
+    const W = { x: T.x + Math.sin(angP) * pawLen, y: T.y - Math.cos(angP) * pawLen };
+    const ang = Math.atan2(W.y - Sh.y, W.x - Sh.x) - Math.PI / 2;
+    const k = Math.max(0.3, Math.hypot(W.x - Sh.x, W.y - Sh.y) / wrist); // length scale of the upper leg
     // the paw first, a touch bigger when lifted, squash on press. The wrist can bend (paw.wrist 0..1 turns
     // the paw back toward pointing straight down, e.g. to lay it flat on the mouse); a collar of wrist fur
     // under the leg fills the outer side of the bend, so it never opens a gap.
     const sc = 1 + lift * 0.08;
-    const angP = ang * (1 - Math.max(0, Math.min(0.8, paw.wrist || 0)));
+    // a raised paw tips forward at the wrist (toes pointing down at the key), so from above it looks shorter
+    const tip = 1 - lift * 0.16;
     ctx.save(); ctx.translate(W.x, W.y); ctx.rotate(angP);
-    ctx.scale(sc * (1 + pr * 0.06), sc * (1 - pr * 0.12));
+    ctx.scale(sc * (1 + pr * 0.06), sc * tip * (1 - pr * 0.12));
     const kit = toeKit(e, side, im);
     const COL = Math.abs(angP - ang) > 0.02 ? 22 : 0;          // source px of wrist fur drawn above the paw
     const palmEnd = kit ? kit.top + 2 : y1;

@@ -58,7 +58,7 @@
   let pointerDown = null, lastClickT = -9, noClickUntil = 0;
   const prune = (arr, win) => { const t = now(); while (arr.length && t - arr[0] > win) arr.shift(); };
   const head = () => S.rig(st);
-  const GRIP = -3; // paw anchor -> mouse centre: the palm lies on the mouse's back, the toes wrap over the buttons
+  const GRIP = 0; // paw anchor -> mouse centre: the palm lies on the mouse's back, the toes wrap over the buttons
   const TOE_X = [[-15.6, -6.6, 4.7, 15.4], [-18.4, -7.9, 3.5, 12.5]]; // each toe's x offset from the paw anchor (logical px)
   const MOUSE_HOLD = 1.6; // seconds the paw stays on the mouse after the last mouse activity
   const mouseInUse = (t = now()) => settings.showMouse && t - lastMouseUse < MOUSE_HOLD;
@@ -220,13 +220,12 @@
         wake(true); lastMouseUse = now();
         if (e.b === 1) st.mouse.l = 1; else if (e.b === 2) st.mouse.r = 1;
         if (settings.showMouse && !st.paws[0].strike) { // the paw on the mouse clicks down
-          st.paws[0].press = 1; st.paws[0].z = -1.5;
-          const m = S.mousePos(st); fx.emit('ring', m.x + (e.b === 2 ? -4 : 4), m.y + 10, { vx: 0, vy: 0, size: 5, life: 0.35 });
+          st.paws[0].press = 1; st.paws[0].z = -1.5; st.paws[0].finger = e.b === 2 ? 1 : 2; // the clicking toe flattens on the button
         }
         if (settings.popMode) { T.pop = now() + 0.2; A.pop(); }
         break;
       }
-      case 'wh': lastMouseUse = now(); st.mouse.wheel += e.r > 0 ? 1 : -1; wake(false); break;
+      case 'wh': lastMouseUse = now(); st.mouse.wheel += e.r > 0 ? 1 : -1; st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.r > 0 ? 1 : -1; wake(false); break;
     }
   }
 
@@ -390,7 +389,7 @@
     if (!hover) return;
     e.preventDefault();
     if (e.ctrlKey) paw.send('scale-step', e.deltaY < 0 ? 1 : -1);
-    else { st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); }
+    else { st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.deltaY > 0 ? 1 : -1; }
   }, { passive: false });
   window.addEventListener('pointercancel', () => { if (pointerDown) { pointerDown = null; paw.invoke('drag-end').catch(() => {}); } });
 
@@ -425,10 +424,18 @@
     } else if (p.held && f >= 0) {
       all(0.5); tt[f] = -0.35;                             // ... and stays down on a held key
     } else if (i === 0 && st.mouse.gripped) {
-      all(0.42);                                           // wrapped over the front of the mouse
-      tt[2] = 0.42 - st.mouse.l * 0.75;                    // left button: the inner toe clicks
-      tt[1] = 0.42 - st.mouse.r * 0.75;                    // right button: the next one
+      all(0.72); splay = -0.2;                             // claw grip: knuckles up, toes tucked over the buttons
+      tt[2] = 0.72 - st.mouse.l * 0.95;                    // left button: the inner toe clicks
+      tt[1] = 0.72 - st.mouse.r * 0.95;                    // right button: the next one
       wrist = 0.55; rate = 40;
+      const ws = tn - (st.mouse.wheelT ?? -9);
+      if (ws < 0.5) { // scrolling: the inner toe rolls the wheel in strokes (about three notches each), then lifts back
+        if (ws < 0.18) st.mouse.wheelPh = (st.mouse.wheelPh || 0) + dt * 3.2;
+        const u = (st.mouse.wheelPh || 0) % 1, fade = Math.min(1, (0.5 - ws) / 0.2);
+        const pull = u < 0.8 ? u / 0.8 : 1 - (u - 0.8) / 0.2;       // drag along the wheel, then a quick return
+        const stroke = st.mouse.wheelDir > 0 ? -0.95 + 1.95 * pull : 1 - 1.95 * pull; // down: pull the toe in; up: push it out
+        tt[2] = S.lerp(tt[2], stroke, fade); tt[1] = S.lerp(tt[1], 0.9, fade); rate = 30;
+      }
     } else if (i === 0 && mouseInUse(tn) && !p.strike) {
       all(-0.3); splay = 0.5; wrist = 0.4;                 // reaching for the mouse: toes open
     } else if (i === 1 && waving) {
@@ -648,19 +655,24 @@
     // --- body lean: follow the cursor a little; lean over when a paw has to reach far
     {
       const SPR = window.PawSprite;
-      let leanT = st.look.x * 0.035 + (st.petLean || 0) + (st.mouse.gripped ? st.hand.ox * 0.003 : 0); // the shoulder goes with the arm that moves the mouse
+      let leanT = st.look.x * (mouseInUse(tn) ? 0.01 : 0.035) + (st.petLean || 0) + (st.mouse.gripped ? st.hand.ox * 0.003 : 0); // the shoulder goes with the arm that moves the mouse
+      let reachT = 0; // 0..1: how far the chest dips forward so a paw can reach the front rows
       if (SPR && !st.held) {
         const reach = SPR.legReach(settings.skin) * 1.12;
         st.paws.forEach((p, i) => {
           const sh = SPR.shoulder(settings.skin, st, R, i ? 'r' : 'l');
           if (!sh) return;
+          const shy = sh.y - (st.reach || 0) * 9;                 // measured from the upright pose, so it does not chase itself
           const tx = p.strike ? p.strike.to.x : p.tx, ty = p.strike ? p.strike.to.y : p.ty;
-          const need = Math.hypot(tx - sh.x, ty - sh.y) - reach;
+          const need = Math.hypot(tx - sh.x, ty - shy) - reach;
           const onMouse = i === 0 && !p.strike && mouseInUse(tn) && tn - p.lastHit > 0.45;
-          if (need > 0) leanT += Math.sign(tx - sh.x) * Math.min(onMouse ? 0.1 : 0.14, need / 170);
+          // sideways: lean toward far keys; the mouse arm takes the shoulder with it, so the arm is not stretched thin
+          if (need > 0) leanT += Math.sign(tx - sh.x) * Math.min(onMouse ? 0.2 : 0.14, need / (onMouse ? 80 : 170));
+          if (need > 0 && ty > shy) reachT = Math.max(reachT, Math.min(1, need / 22) * ((ty - shy) / Math.hypot(tx - sh.x, ty - shy)));
         });
       }
-      leanT = S.clamp(leanT, -0.18, 0.18);
+      st.reach = approach(st.reach || 0, reachT, 16, dt);
+      leanT = S.clamp(leanT, -0.24, 0.18);
       st.lean = approach(st.lean || 0, leanT, 9, dt);
       st.leanX = st.lean * 70;
     }
@@ -677,7 +689,7 @@
         if (u >= 1) { p.strike = null; p.z = 0; p.press = 1; p.vx = p.vy = p.vz = 0; p.tx = p.x; p.ty = p.y; }
         return;
       }
-      let zt = 0;
+      let zt = 0, settle = false;
       if (st.held) { // picked up: the front legs hang straight down from the shoulders, swinging a little
         const SPR = window.PawSprite, sh = SPR && SPR.shoulder(settings.skin, st, R, i ? 'r' : 'l');
         const L = SPR ? SPR.legReach(settings.skin) : 80;
@@ -700,9 +712,11 @@
         if (p.held && tn - p.lastHit >= 2) p.held = false; // long hold / lost key-up: let the paw relax // back to the home position, resting on the keys
         const r = i ? restR() : restL();
         p.tx = r.x; p.ty = r.y + Math.sin(t * 2.4 + i) * 0.5;
+        settle = true;
       }
-      spring(p, 'x', 'vx', p.tx, 1100, 60, dt);
-      spring(p, 'y', 'vy', p.ty, 1100, 60, dt);
+      // going back to rest is an unhurried move; reaching for a key or the mouse stays snappy
+      spring(p, 'x', 'vx', p.tx, settle ? 420 : 1100, settle ? 38 : 60, dt);
+      spring(p, 'y', 'vy', p.ty, settle ? 420 : 1100, settle ? 38 : 60, dt);
       spring(p, 'z', 'vz', p.held ? 0 : zt, 1300, 60, dt);
       p.press = approach(p.press, p.held ? 0.8 : 0, 10, dt);
     });
@@ -721,7 +735,12 @@
       const p = st.paws[0], m = S.mousePos(st);
       const onIt = mouseInUse(tn) && !p.strike && tn - p.lastHit > 0.45 && Math.hypot(p.x - m.x, p.y + GRIP - m.y) < 7;
       st.mouse.gripped = onIt;
-      if (onIt) { st.mouse.x = p.x; st.mouse.y = p.y + GRIP; }
+      if (onIt) {
+        st.mouse.x = p.x; st.mouse.y = p.y + GRIP;
+        // the mouse turns a little to line up with the forearm holding it (and stays turned when let go)
+        const sh = window.PawSprite && window.PawSprite.shoulder(settings.skin, st, head(), 'l');
+        if (sh) st.mouse.yaw = approach(st.mouse.yaw || 0, Math.atan2(p.x - sh.x, p.y - sh.y) * 0.12, 8, dt);
+      }
       st.mouse.ox = st.mouse.x - S.MOUSE.x; st.mouse.oy = st.mouse.y - S.MOUSE.y;
     }
     fx.update(dt);
@@ -781,7 +800,8 @@
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const action = t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch;
+    const action = t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+      || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
     const lively = t - cursor.moved < 1.2 || t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
   }

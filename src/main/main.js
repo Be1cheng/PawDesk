@@ -12,9 +12,9 @@ const BASE_W = 420;
 const BASE_H = 396;
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 3;
-const SIZE_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5];
-const MENU_W = 240;
-const MENU_H = 466;
+const MENU_W = 276;
+const MENU_H = 664;
+const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
   'reminders', 'alwaysOnTop', 'privacy', 'paused',
@@ -40,9 +40,10 @@ let statsWin = null;
 let menuWin = null;
 let menuOpen = false;
 let menuDestroyTimer = null;
-let menuSlidersDirty = false;
 let tray = null;
-let trayKeys, trayClicks;
+let trayWin = null;
+let trayDestroyTimer = null;
+let trayAnchor = null;
 let autoStart;
 let appIcon;
 let settings;
@@ -147,6 +148,7 @@ function createWindow() {
   if (!app.isPackaged && process.env.PAWDESK_DEMO === 'mouse') { // mouse-only demo: move around, click left and right
     for (let i = 0; i < 120; i++) setTimeout(() => send('cursor', { x: 120 + Math.sin(i / 9) * 80, y: 180 + Math.cos(i / 7) * 40 }), 2500 + i * 30);
     [3600, 4300, 5000].forEach((at, k) => setTimeout(() => send('input', { t: 'md', b: k === 1 ? 2 : 1 }), at));
+    for (let i = 0; i < 26; i++) setTimeout(() => send('input', { t: 'wh', r: i < 16 ? 1 : -1 }), 5600 + i * 100 + (i >= 16 ? 400 : 0));
   } else if (!app.isPackaged && process.env.PAWDESK_DEMO) {
     const kd = (name, at) => { setTimeout(() => send('input', { t: 'kd', name, kpm: 120 }), at); setTimeout(() => send('input', { t: 'ku', name }), at + 70); };
     const base = 2500;
@@ -165,6 +167,10 @@ function createWindow() {
     if (process.env.PAWDESK_MENU_SNAP) {
       setTimeout(() => openMenu(), base + 1000);
       setTimeout(async () => { if (menuWin) require('fs').writeFileSync(process.env.PAWDESK_MENU_SNAP, (await menuWin.webContents.capturePage()).toPNG()); }, base + 2500);
+    }
+    if (process.env.PAWDESK_TRAY_SNAP) {
+      setTimeout(() => openTrayMenu(), base + 1000);
+      setTimeout(async () => { if (trayWin) require('fs').writeFileSync(process.env.PAWDESK_TRAY_SNAP, (await trayWin.webContents.capturePage()).toPNG()); }, base + 2500);
     }
   }
   // developer aid: PAWDESK_SNAP=<dir> saves a few frames of the pet window for visual checks
@@ -205,7 +211,6 @@ function setScale(next, preview = false) {
     }
     pushSettings();
   }
-  refreshSliderMenu(preview, changed);
 }
 
 function savePos() {
@@ -408,88 +413,11 @@ function toggleSetting(key) {
   rebuildMenus();
 }
 
-function buildMenu(today) {
-  const s = S();
-  const st = settings.data;
-  const kbTheme = Object.hasOwn(s.kbThemes, st.kbTheme) ? st.kbTheme : 'latte';
-  const check = (label, key) => ({ label, type: 'checkbox', checked: !!st[key], click: () => toggleSetting(key) });
-  const radio = (label, key, value, after) => ({
-    label, type: 'radio', checked: st[key] === value,
-    click: () => { settings.set(key, value); pushSettings(); rebuildMenus(); if (after) after(); },
-  });
-
-  return Menu.buildFromTemplate([
-    { label: s.appName, enabled: false },
-    { label: s.todayLine(today.keys, today.clicks), enabled: false },
-    { type: 'separator' },
-    { label: s.show + '    Ctrl+Alt+P', click: () => toggleVisible() },
-    { label: s.pause, type: 'checkbox', checked: !!st.paused, click: () => { settings.set('paused', !settings.get('paused')); syncHook(); rebuildMenus(); } },
-    { label: s.feed, click: () => { if (!win.isVisible()) toggleVisible(true); send('feed'); } },
-    { label: s.spin, click: () => { if (!win.isVisible()) toggleVisible(true); act('spin'); } },
-    { type: 'separator' },
-    {
-      label: s.size, submenu: [
-        ...SIZE_PRESETS.map((p) => ({ label: `${Math.round(p * 100)}%`, type: 'checkbox', checked: Math.abs(st.scale - p) < 0.001, click: () => setScale(p) })),
-        { type: 'separator' },
-        { label: s.sizeHint, enabled: false },
-      ],
-    },
-    ...(SKINS.length > 1 ? [{ label: s.skin, submenu: SKINS.map((k) => radio(s.skins[k], 'skin', k)) }] : []),
-    {
-      label: s.keyboard,
-      submenu: Object.entries(s.kbThemes).map(([key, label]) => ({
-        ...radio(label, 'kbTheme', key), checked: key === kbTheme,
-      })),
-    },
-    {
-      label: s.display, submenu: [
-        check(s.showKeycaps, 'showKeycaps'),
-        check(s.privacy, 'privacy'),
-        check(s.showMouse, 'showMouse'),
-        check(s.popMode, 'popMode'),
-      ],
-    },
-    {
-      label: s.sound, submenu: [
-        check(s.soundMeow, 'soundMeow'),
-        check(s.soundKeys, 'soundKeys'),
-        { type: 'separator' },
-        ...[0.2, 0.4, 0.6, 0.8, 1].map((v) => ({ label: `${s.volume} ${Math.round(v * 100)}%`, type: 'checkbox', checked: Math.abs(st.volume - v) < 0.01, click: () => { settings.set('volume', v); pushSettings(); rebuildMenus(); } })),
-      ],
-    },
-    {
-      label: s.behavior, submenu: [
-        check(s.alwaysOnTop, 'alwaysOnTop'),
-        check(s.lockThrough, 'lockThrough'),
-        check(s.reminders, 'reminders'),
-        {
-          label: s.autoStart, type: 'checkbox', checked: autoStart,
-          click: (mi) => setAutoStart(mi.checked),
-        },
-        { label: s.resetPos, click: () => { if (win) { setWindowBounds({ ...winBounds, ...defaultPos(winBounds) }); savePos(); } } },
-      ],
-    },
-    { label: s.language, submenu: [radio('中文', 'lang', 'zh'), radio('English', 'lang', 'en')] },
-    { type: 'separator' },
-    { label: s.stats, click: openStats },
-    { label: s.about, click: showAbout },
-    { label: s.quit, click: quitWithGoodbye },
-  ]);
-}
-
-function rebuildMenus(statsOnly = false) {
+function rebuildMenus() {
   if (!tray) return;
-  const today = stats.today();
-  if (statsOnly && today.keys === trayKeys && today.clicks === trayClicks) return;
-  tray.setContextMenu(buildMenu(today));
-  tray.setToolTip(S().appName);
-  trayKeys = today.keys; trayClicks = today.clicks;
-  menuSlidersDirty = false;
-}
-
-function refreshSliderMenu(preview, changed = false) {
-  if (changed) menuSlidersDirty = true;
-  if (menuSlidersDirty && (!preview || !menuOpen)) rebuildMenus();
+  const t = stats.today();
+  tray.setToolTip(`${S().appName}\n${S().todayLine(t.keys, t.clicks)}`);
+  if (trayWin && !trayWin.isDestroyed() && trayWin.isVisible()) trayWin.webContents.send('tray-open', trayState());
 }
 
 function showAbout() {
@@ -508,7 +436,8 @@ function createTray() {
   const small = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'tray.png'));
   const img = small.isEmpty() ? iconImage().resize({ width: 16, height: 16, quality: 'best' }) : small;
   tray = new Tray(img);
-  tray.on('click', () => toggleVisible());
+  tray.on('click', () => { closeTrayMenu(); toggleVisible(); });
+  tray.on('right-click', openTrayMenu);
   rebuildMenus();
 }
 
@@ -528,7 +457,6 @@ function closeMenu() {
   held.clear(); // a key-up that happened while the panel had focus can never leave a key stuck
   if (!menuOpen) return;
   menuOpen = false;
-  refreshSliderMenu(false);
   if (!menuWin || menuWin.isDestroyed()) return;
   if (menuWin.isVisible()) menuWin.hide();
   menuDestroyTimer = setTimeout(() => {
@@ -587,8 +515,7 @@ function openMenu() {
     if (menuWin !== panel) return;
     clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
     menuWin = null; menuOpen = false;
-    refreshSliderMenu(false);
-  });
+    });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key !== 'Escape' || (input.type !== 'keyDown' && input.type !== 'rawKeyDown')) return;
     e.preventDefault();
@@ -601,6 +528,79 @@ function openMenu() {
     console.error('[menu]', err.message);
     panel.destroy();
   });
+}
+
+/* ---------------------------------------------------------------- tray menu */
+
+function trayState() {
+  return {
+    lang: settings.get('lang'), today: stats.today(), visible: !!win?.isVisible(),
+    paused: !!settings.get('paused'), lockThrough: !!settings.get('lockThrough'),
+  };
+}
+
+function closeTrayMenu() {
+  if (!trayWin || trayWin.isDestroyed() || !trayWin.isVisible()) return;
+  trayWin.hide();
+  clearTimeout(trayDestroyTimer);
+  trayDestroyTimer = setTimeout(() => { trayDestroyTimer = null; if (!trayWin?.isVisible()) trayWin?.destroy(); }, 60000);
+}
+
+function openTrayMenu() {
+  clearTimeout(trayDestroyTimer); trayDestroyTimer = null;
+  trayAnchor = screen.getCursorScreenPoint();
+  if (trayWin && !trayWin.isDestroyed()) {
+    if (!trayWin.webContents.isLoadingMainFrame()) trayWin.webContents.send('tray-open', trayState());
+    return;
+  }
+  const panel = new BrowserWindow({
+    width: TRAY_W, height: 300, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    alwaysOnTop: true, skipTaskbar: true, resizable: false, maximizable: false, minimizable: false,
+    fullscreenable: false, hasShadow: false, title: 'PawDesk',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false, devTools: DEV },
+  });
+  trayWin = panel;
+  panel.setMenu(null);
+  panel.setAlwaysOnTop(true, 'pop-up-menu');
+  panel.on('blur', closeTrayMenu);
+  panel.on('closed', () => { if (trayWin === panel) trayWin = null; });
+  panel.webContents.on('before-input-event', (e, input) => {
+    if (input.key === 'Escape' && input.type === 'keyDown') { e.preventDefault(); closeTrayMenu(); }
+  });
+  panel.loadFile(path.join(__dirname, '..', 'renderer', 'tray.html'))
+    .then(() => { if (!panel.isDestroyed()) panel.webContents.send('tray-open', trayState()); })
+    .catch((err) => { console.error('[tray]', err.message); if (!panel.isDestroyed()) panel.destroy(); });
+}
+
+function placeTrayMenu(height) {
+  if (!trayWin || trayWin.isDestroyed() || !trayAnchor) return;
+  const area = screen.getDisplayNearestPoint(trayAnchor).workArea;
+  const h = Math.min(Math.max(80, Math.round(height)), area.height);
+  // Like the system menu: open above the cursor (taskbar at the bottom), or below it when there's no room.
+  let y = trayAnchor.y - h;
+  if (y < area.y) y = trayAnchor.y;
+  const x = Math.max(area.x, Math.min(trayAnchor.x - TRAY_W + 14, area.x + area.width - TRAY_W));
+  trayWin.setBounds({ x: Math.round(x), y: Math.round(Math.max(area.y, Math.min(y, area.y + area.height - h))), width: TRAY_W, height: h });
+  if (!trayWin.isVisible()) { trayWin.show(); trayWin.focus(); }
+}
+
+function trayAction(action) {
+  const wake = () => { if (!win?.isVisible()) toggleVisible(true); };
+  const actions = {
+    show: () => toggleVisible(),
+    pause: () => { settings.set('paused', !settings.get('paused')); syncHook(); pushSettings(); },
+    lock: () => toggleSetting('lockThrough'),
+    feed: () => { wake(); send('feed'); },
+    pet: () => { wake(); act('spin'); },
+    panel: () => { wake(); openMenu(); },
+    stats: openStats,
+    reset: () => { if (win) { wake(); setWindowBounds(clampToScreen({ ...winBounds, ...defaultPos(winBounds) })); savePos(); } },
+    about: showAbout,
+    quit: quitWithGoodbye,
+  };
+  if (!Object.hasOwn(actions, action)) return;
+  closeTrayMenu();
+  actions[action]();
 }
 
 function setMenuSetting({ key, value, preview }) {
@@ -620,7 +620,6 @@ function setMenuSetting({ key, value, preview }) {
       value = Math.max(0, Math.min(1, value));
       const changed = settings.get(key) !== value;
       if (changed) { settings.set(key, value); pushSettings(); }
-      refreshSliderMenu(preview === true, changed);
       return;
     }
     case 'kbTheme':
@@ -656,6 +655,7 @@ function setupIpc() {
     stats: openStats,
     about: showAbout,
     quit: quitWithGoodbye,
+    close: () => {}, // the handler below already closes the panel
   };
   ipcMain.on('set-ignore', (e, v) => { if (fromPet(e)) setIgnore(!!v); });
   ipcMain.on('drag-start', (e) => {
@@ -678,6 +678,9 @@ function setupIpc() {
     closeMenu();
     menuActions[action]();
   });
+  const fromTray = (e) => trayWin && !trayWin.isDestroyed() && e.sender === trayWin.webContents;
+  ipcMain.on('tray-ready', (e, height) => { if (fromTray(e) && Number.isFinite(height)) placeTrayMenu(height); });
+  ipcMain.on('tray-action', (e, action) => { if (fromTray(e) && typeof action === 'string') trayAction(action); });
   ipcMain.handle('get-stats', () => {
     const t = stats.today();
     return {
@@ -710,7 +713,7 @@ app.whenReady().then(() => {
   globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (process.argv.includes('--stats')) openStats();
   setInterval(reminderTick, 60 * 1000);
-  setInterval(() => rebuildMenus(true), 60 * 1000); // refresh "today" line
+  setInterval(rebuildMenus, 60 * 1000); // refresh the "today" tooltip
   screen.on('display-added', cacheWindowBounds);
   screen.on('display-metrics-changed', cacheWindowBounds);
   screen.on('display-removed', () => {
@@ -725,6 +728,7 @@ app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
   stopCursorPoll();
   clearTimeout(menuDestroyTimer);
+  clearTimeout(trayDestroyTimer);
   try { if (hook && hookRunning) { hook.stop(); hookRunning = false; } } catch (_) { /* ignore */ }
   const writes = [settings?.pendingWrite, stats?.pendingWrite].filter(Boolean);
   if (writes.length) {

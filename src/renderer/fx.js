@@ -6,7 +6,7 @@
   const FONT = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
   const LINE = '#2b2630';
   const CAP_SIZE = 22, CAP_DEPTH = 4, CAP_PAD = 12, CAP_SCALE = 3;
-  const CAP_LIFE = 1, CAP_GRAVITY = 208, CAP_CACHE_LIMIT = 48;
+  const CAP_LIFE = 1, CAP_GRAVITY = 260, CAP_CACHE_LIMIT = 48;
   // Match the keyboard's rainbow backlight, with intermediate colors for the legend.
   const RGB_STOPS = ['#ff91bb', '#ffc37e', '#f4e887', '#77edbb', '#77ccff', '#af95ff'];
   const RGB_FRAMES = RGB_STOPS.flatMap((color, i) => [0, 1 / 3, 2 / 3].map(
@@ -195,7 +195,7 @@
       const side = x < 216 ? -1 : 1; // fly outward, away from the face and paws
       // springs out from beside the paw that pressed it, fast enough to clear the paw at once
       this.caps.push({
-        sprite, x: x + side * 10, y: y - 6, vx: side * (62 + Math.random() * 26), vy: -128 - Math.random() * 26,
+        sprite, x: x + side * 10, y: y - 6, vx: side * (78 + Math.random() * 30), vy: -150 - Math.random() * 30,
         rot: side * 0.06, vr: side * (0.17 + Math.random() * 0.27), age: -delay,
       });
     }

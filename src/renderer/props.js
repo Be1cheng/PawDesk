@@ -38,7 +38,7 @@
     if (!ok(im)) return false;
     const h = MOUSE_H, w = h * im.naturalWidth / im.naturalHeight;
     const press = Math.max(st.mouse.l, st.mouse.r);
-    const rot = st.mouse.ox * 0.01; // tilts a little as the paw pushes it sideways
+    const rot = st.mouse.ox * 0.01 + (st.mouse.yaw || 0); // turns with the forearm, tilts as the paw pushes it sideways
     ctx.save();
     // contact shadow
     ctx.fillStyle = 'rgba(40,28,20,0.22)';
