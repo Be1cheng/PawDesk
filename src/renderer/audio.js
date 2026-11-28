@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only */
 (function (root) {
   let ac = null, master = null, purrNode = null;
-  const opts = { volume: 0.6, meow: true, keys: false };
+  const opts = { volume: 0.6, meow: true, keys: false, keySound: 'clicky' };
   const activeClips = new Set();
   let idleTimer = null, effectEnd = 0, suspending = false;
 
@@ -81,6 +81,7 @@
 
   function playSpecial(kind) {
     if (!opts.keys || opts.volume <= 0) return;
+    if (kind === 'enter' && opts.keySound === 'piano') return; // the paw piano answers Enter with its own resolution
     const cool = SPECIAL_COOL[kind];
     if (!cool) return;
     const now = performance.now();
@@ -137,11 +138,65 @@
     src.connect(voice); src.start();
   }
 
+  // Paw piano: soft, short, warm notes synthesized from a pentatonic scale (C D E G A over two octaves). The melody is
+  // a gentle random walk that never looks at which key was pressed, so it says nothing about what is typed.
+  const PIANO_SCALE = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 880.0];
+  const PIANO_VOICES = 6; // like the clicky voices, a fast burst drops notes instead of piling them up
+  let pianoBus = null, pianoActive = 0, pianoStep = 4;
+
+  function pianoWalk() {
+    // mostly neighbours, now and then a skip or a repeat; leans back toward the middle and bounces off both ends
+    const up = 0.5 + (4.5 - pianoStep) * 0.06;
+    const r = Math.random(), size = r < 0.62 ? 1 : r < 0.86 ? 2 : r < 0.94 ? 3 : 0;
+    let next = pianoStep + (Math.random() < up ? size : -size);
+    if (next < 0 || next > 9) next = pianoStep + (next > 9 ? -size : size);
+    return (pianoStep = Math.max(0, Math.min(9, next)));
+  }
+
+  function pianoNote(a, freq, t, vel, dur) {
+    if (!pianoBus) {
+      pianoBus = a.createBiquadFilter(); pianoBus.type = 'lowpass'; pianoBus.frequency.value = 2800; pianoBus.Q.value = 0.4;
+      pianoBus.connect(master);
+    }
+    const o = a.createOscillator(), o2 = a.createOscillator(), g = a.createGain(), g2 = a.createGain();
+    const drift = 1 + (Math.random() - 0.5) * 0.006; // a few cents of life
+    o.frequency.value = freq * drift; o2.frequency.value = freq * 2 * drift;
+    g2.gain.value = 0.26; // a soft second partial: warm and a little wooden
+    const peak = 0.14 * vel;
+    // short attack and a release that ends exactly at silence: no clicks, no pops
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(peak * 0.4, t + 0.14);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(pianoBus);
+    pianoActive++;
+    o.onended = () => { pianoActive--; o.disconnect(); o2.disconnect(); g2.disconnect(); g.disconnect(); };
+    o.start(t); o2.start(t);
+    o.stop(t + dur + 0.02); o2.stop(t + dur + 0.02);
+  }
+
+  function playPiano(kind) {
+    if (!opts.keys || opts.volume <= 0 || pianoActive >= PIANO_VOICES) return;
+    const a = ctx(0.8), t = a.currentTime + 0.005;
+    const vel = (0.88 + Math.random() * 0.12) / (1 + pianoActive * 0.2); // a busy burst gets quieter, not louder
+    if (kind === 'spaceDown') { // a low, round note under the melody
+      pianoNote(a, PIANO_SCALE[pianoStep % 5] / 2, t, vel * 1.05, 0.55);
+    } else if (kind === 'enterDown') { // a small resolution: lean in from above, settle on the nearest C
+      const home = pianoStep <= 2 ? 0 : 5;
+      pianoNote(a, PIANO_SCALE[home + (Math.random() < 0.5 ? 1 : 2)], t, vel * 0.9, 0.26);
+      if (pianoActive < PIANO_VOICES) pianoNote(a, PIANO_SCALE[home], t + 0.1, vel, 0.6);
+      pianoStep = home;
+    } else {
+      pianoNote(a, PIANO_SCALE[pianoWalk()], t, vel, 0.42);
+    }
+  }
+
   const Audio = {
     configure(s) {
       const wasMuted = opts.volume <= 0;
       opts.volume = Math.max(0, s.volume); opts.meow = s.soundMeow; opts.keys = s.soundKeys;
-      if (opts.keys && !keyBank && !keyLoading && opts.volume > 0) loadKeyBank(ctx(0)); // ready before the first key
+      opts.keySound = s.keySound === 'piano' ? 'piano' : 'clicky';
+      if (opts.keys && opts.keySound === 'clicky' && !keyBank && !keyLoading && opts.volume > 0) loadKeyBank(ctx(0)); // ready before the first key
       if (master) master.gain.value = opts.volume;
       if (opts.volume <= 0) {
         if (wasMuted) return;
@@ -157,9 +212,11 @@
       else if (purrWant > 0) { purrWant = Math.min(1, opts.volume * 0.55); purrEl.volume = purrWant; }
     },
     key(kind) {
+      if (opts.keySound === 'piano') { playPiano(kind); return; }
       playKey(kind === 'spaceDown' || kind === 'enterDown' || kind === 'bkspDown' ? kind : 'down');
     },
     keyUp(kind) {
+      if (opts.keySound === 'piano') return; // notes sound on press only
       playKey(kind === 'spaceUp' ? kind : 'up');
     },
     special(kind) {

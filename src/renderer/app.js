@@ -10,7 +10,7 @@
   const ctx = canvas.getContext('2d');
   const fx = new window.PawFX();
 
-  let settings = { scale: 1, opacity: 1, hoverFade: 'fade', peekStyle: 'cozy', skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, volume: 0.6, lang: 'zh' };
+  let settings = { scale: 1, opacity: 1, hoverFade: 'fade', peekStyle: 'cozy', skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, keySound: 'clicky', volume: 0.6, lang: 'zh' };
 
   /* ------------------------------------------------------------ state */
   // home position: paws resting on the keys (around F and J)
@@ -24,7 +24,7 @@
   const st = {
     t: 0, look: { x: 0, y: 0 }, eye: { x: 0, y: 0 }, blink: 0, lid: 0, happy: 0, surprise: 0, dizzy: 0, mouth: 0,
     dilate: 0.2, eyeBright: 0, flow: 0, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
-    poseTilt: 0, posePitch: 0, earPerk: 0, shrink: 0,
+    poseTilt: 0, posePitch: 0, earPerk: 0, shrink: 0, plate: 0,
     tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, peek: 0, bob: 0, spin: 0, spinPhase: 0,
     jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
     coverLift: 0, coverBlink: 0, coverPose: null, coverDrift: 0, coverSettle: 0, shyNod: 0, shyV: 0,
@@ -72,6 +72,54 @@
     }
     if (st.kbWaves.length >= 6) st.kbWaves.shift();
     st.kbWaves.push({ age: 0, ...wave });
+  }
+  /* Quiet milestones from today's key count: the nameplate finish (scene.js) and, now and then, a reward snack.
+   * Every threshold is jittered by +-15%, fixed for the day, so none of them reveals an exact count.
+   * All of it runs from key and settings events plus the frame loop that is already running. */
+  const PLATE_AT = [500, 2000, 5000];   // silver, gold, pearl
+  const SNACK_EVERY = 1000, SNACK_GAP = 600; // keys between snacks (each gap +-15%); the least seconds between two snacks
+  const ms = { id: 0, keys: -1, plateAt: PLATE_AT, snackNext: Infinity, snackK: 0, snackDue: false, lastSnack: -Infinity };
+  function dayJitter(id, n) { // a stable 0.85..1.15 per day and slot (integer hash), so a restart keeps the same thresholds
+    let h = Math.imul(id, 0x9e3779b1) ^ Math.imul(n + 1, 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d); h = Math.imul(h ^ (h >>> 15), 0x846ca68b); h ^= h >>> 16;
+    return 0.85 + 0.3 * ((h >>> 0) / 4294967296);
+  }
+  function nextSnackAt(id, count) {
+    do ms.snackNext += SNACK_EVERY * dayJitter(id, 100 + ++ms.snackK); while (ms.snackNext <= count);
+  }
+  function syncDayKeys(count, late = false) {
+    if (!Number.isFinite(count) || count < 0) return;
+    const d = new Date(), id = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    const newDay = id !== ms.id;
+    if (!newDay && late && count <= ms.keys) return; // a late settings reply must not turn the count back
+    const reset = newDay || count < ms.keys;
+    ms.keys = count;
+    if (reset) {
+      // thresholds already passed today give nothing: restarting the app must not hand out a snack
+      ms.id = id; ms.snackK = 0; ms.snackNext = 0; ms.snackDue = false;
+      ms.plateAt = PLATE_AT.map((n, i) => n * dayJitter(id, i));
+      nextSnackAt(id, count);
+    } else if (count >= ms.snackNext) {
+      ms.snackDue = true;
+      nextSnackAt(id, count);
+    }
+    st.plate = ms.plateAt.filter((n) => count >= n).length;
+  }
+  // The snack waits for a natural pause: typing stopped a moment ago and was not fast, the cat is not covering its eyes,
+  // and nothing else is going on. Checked once per frame, and only while a snack is due.
+  function snackBusy(tn) {
+    if (hidden || settings.paused || st.held || st.sleeping || fishCatch || popupOpen || pointerDown || secondaryPointer !== null ||
+        privateInput || coverPhase > 0 || st.coverBlink > 0 || st.shyNod || st.shyV || fadeAmt > 0.01 || fadeTarget ||
+        huntPhase || yawnT >= 0 || heldKeys.size || privatePresses.length || tn - HAND.t0 < HAND.dur || mouseInUse(tn) ||
+        tn < arrowPose.until || (fx.prop && !fx.prop.gone) || fx.clipOrb) return true;
+    for (const k in T) if (k !== 'tilt' && tn < T[k]) return true; // any other animation still playing
+    return false;
+  }
+  function trySnack(tn) {
+    if (tn - lastKeyT > 30) { ms.snackDue = false; return; } // the typing is long over: the moment has passed
+    if (tn - ms.lastSnack < SNACK_GAP || tn - lastKeyT < 1.4 || st.flow > 0.3 || snackBusy(tn)) return;
+    ms.snackDue = false; ms.lastSnack = tn;
+    feed();
   }
   let streakStart = 0, tiredOverride = null;
   let hunt = 0, huntPhase = 0, huntT = 0, huntCool = 0, huntTarget = 0;
@@ -590,6 +638,7 @@
         }
         ctrlKeyPending = false;
         if (typeof e.kpm === 'number') kpm = e.kpm;
+        if (typeof e.day === 'number') syncDayKeys(e.day);
         if (!e.pending) pressKey(e.name, false, !!e.soft);
         break;
       case 'ku':
@@ -746,6 +795,7 @@
     if (s.privacy === true && !settings.privacy) fx.clearKeycaps();
     const opacityChanged = s.opacity !== undefined && s.opacity !== settings.opacity;
     settings = { ...settings, ...s };
+    if (s.dayKeys !== undefined) syncDayKeys(s.dayKeys, true);
     if (!wasCovering && covering()) clearTyping();
     if (!visualOnly) {
       st.showMouse = settings.showMouse;
@@ -1624,6 +1674,7 @@
       for (const w of st.kbWaves) { w.age += dt; if (w.age < w.dur) st.kbWaves[live++] = w; }
       st.kbWaves.length = live;
     }
+    if (ms.snackDue) trySnack(tn);
     fx.update(dt);
     updateHover();
   }
@@ -1851,6 +1902,7 @@
   if (isPreview) window.__paw = {
     st, fx, T, pressKey, releaseKey, clickAt, feed, greet, water, soul, bye, wiggle, hiss, huh, onInput,
     trigger: triggerSpecial,
+    syncDayKeys, milestone: ms,
     setIdle: (s) => { lastInput = now() - s; },
     setKpm: (v) => { kpmOverride = v; kpm = v; if (v > 0) { lastKeyT = now(); flowCooled = false; } },
     setTired: (v) => { tiredOverride = v; },

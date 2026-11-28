@@ -151,7 +151,18 @@
     return shell;
   }
 
-  function drawCase(ctx, th) {
+  // The nameplate's finish follows today's key count (app.js sets st.plate): theme default, silver, warm gold, pearl.
+  // Only the pearl also shimmers, and that is drawn per frame by the loop that is already running.
+  const PLATE_FINISH = [
+    null,
+    { top: '#f4f6f9', bottom: '#aeb6c1', edge: '#7c8591', paw: '#59636f' },
+    { top: '#ffe9a8', bottom: '#d6a13e', edge: '#98692a', paw: '#7a4d16' },
+    { top: '#fff1f7', bottom: '#d9e4fb', edge: '#a99ac4', paw: '#7e6a9e' },
+  ];
+  const PLATE_BLEND = 0.74, PLATE_W = 15.4, PLATE_H = 5.3;
+  const reducedMotion = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  function drawCase(ctx, th, tier = 0) {
     const top = quadPoints(kbPoint, -0.026, -0.067, 1.026, 1.052);
     const [tl, tr, br, bl] = top;
     const rear = tl.y, front = bl.y;
@@ -204,19 +215,61 @@
 
     const badgeX = (br.x + bl.x) / 2;
     const badgeY = front + KB_DEPTH * 0.52;
+    const fin = PLATE_FINISH[tier];
     ctx.beginPath();
-    ctx.roundRect(badgeX - 7.7, badgeY - 2.65, 15.4, 5.3, 2.5);
-    ctx.fillStyle = shade(ctx, badgeY - 2.65, badgeY + 2.65, mix(th.caseTop, th.accent, 0.24), mix(th.caseTop, th.accent, 0.66));
+    ctx.roundRect(badgeX - PLATE_W / 2, badgeY - PLATE_H / 2, PLATE_W, PLATE_H, 2.5);
+    ctx.fillStyle = fin
+      ? shade(ctx, badgeY - 2.65, badgeY + 2.65, mix(th.caseTop, fin.top, PLATE_BLEND), mix(th.caseTop, fin.bottom, PLATE_BLEND))
+      : shade(ctx, badgeY - 2.65, badgeY + 2.65, mix(th.caseTop, th.accent, 0.24), mix(th.caseTop, th.accent, 0.66));
     ctx.fill();
-    ink(ctx, mix(th.side, th.line, 0.35), 0.65);
+    ink(ctx, fin ? mix(th.side, fin.edge, PLATE_BLEND) : mix(th.side, th.line, 0.35), 0.65);
+    if (fin) { // a hairline of light along the top edge
+      ctx.beginPath();
+      ctx.moveTo(badgeX - 5.6, badgeY - 1.85);
+      ctx.lineTo(badgeX + 5.6, badgeY - 1.85);
+      ink(ctx, 'rgba(255,255,255,0.55)', 0.5);
+    }
     ctx.save();
     ctx.translate(badgeX, badgeY);
     ctx.scale(0.56, 0.53);
-    ctx.fillStyle = th.accentLegend;
+    ctx.fillStyle = fin ? mix(th.accentLegend, fin.paw, PLATE_BLEND) : th.accentLegend;
     ctx.fill(pawMark);
     ctx.restore();
 
-    return { well, wellTop: bed[0].y, wellBottom: bed[2].y };
+    const plate = new Path2D();
+    plate.roundRect(-PLATE_W / 2, -PLATE_H / 2, PLATE_W, PLATE_H, 2.5);
+    return { well, wellTop: bed[0].y, wellBottom: bed[2].y, plate: { x: badgeX, y: badgeY, path: plate } };
+  }
+
+  // soft pastel strip (two copies, so one moving sample wraps seamlessly) for the pearl nameplate
+  function plateShimmerStrip() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 120;
+    canvas.height = 4;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, canvas.width, 0);
+    const colors = ['#ffc6e0', '#ffe3b8', '#d6f5c9', '#b8ecf6', '#cdc4ff'];
+    for (let i = 0; i <= colors.length * 2; i++) g.addColorStop(i / (colors.length * 2), colors[i % colors.length]);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function drawPlateShimmer(ctx, st, cache) {
+    const { plate, plateStrip, plateGlint } = cache;
+    const alpha = ctx.globalAlpha, t = reducedMotion?.matches ? 0 : st.t;
+    const cycle = plateStrip.width / 2;
+    ctx.save();
+    ctx.translate(plate.x, plate.y);
+    ctx.clip(plate.path);
+    ctx.globalAlpha = alpha * 0.36;
+    ctx.drawImage(plateStrip, (t * cycle / 7) % cycle, 0, cycle, plateStrip.height, -PLATE_W / 2, -PLATE_H / 2, PLATE_W, PLATE_H);
+    const sweep = (t % 5) / 1.4; // a soft glint slides across, then rests
+    if (sweep < 1) {
+      ctx.globalAlpha = alpha * Math.sin(sweep * Math.PI) * 0.62;
+      ctx.drawImage(plateGlint, lerp(-9, 9, sweep) - 3.6, -3.6, 7.2, 7.2);
+    }
+    ctx.restore();
   }
 
   function keyPose(ctx, foot, color, side, th, lift, pressed) {
@@ -356,7 +409,7 @@
     return canvas;
   }
 
-  function cacheKeyboard(th, m) {
+  function cacheKeyboard(th, m, tier) {
     const { left, top, right, bottom } = KB_BOUNDS;
     const corners = quadPoints((x, y) => m.transformPoint({ x, y }), left, top, right, bottom);
     const x = Math.floor(Math.min(...corners.map((p) => p.x)));
@@ -366,7 +419,7 @@
     const board = keyboardLayer(w, h, m, x, y);
     const caps = keyboardLayer(w, h, m, x, y);
     pawMark ??= makePawMark();
-    const { well, wellTop, wellBottom } = drawCase(board, th);
+    const { well, wellTop, wellBottom, plate } = drawCase(board, th, tier);
     const keys = KB.LIST.map((k) => makeKey(caps, th, k));
 
     board.save();
@@ -436,7 +489,8 @@
       th, m, x, y, board: board.canvas, caps: caps.canvas, well, wellTop, wellBottom, light,
       halo: switchLight(th.glow), accentHalo: switchLight(waveCol), warmHalo: switchLight(warmCol),
       ringLight: th.effect === 'reactive' ? light : switchLight(waveCol, true),
-      flowGrad, warmGrad, outerGlow, keys, active: [],
+      flowGrad, warmGrad, outerGlow, keys, active: [], tier, plate,
+      plateStrip: tier === 3 ? plateShimmerStrip() : null, plateGlint: tier === 3 ? switchLight('#ffffff') : null,
     };
   }
 
@@ -565,8 +619,9 @@
   let kbCache;
   function drawKeyboard(ctx, st, th) {
     const m = ctx.getTransform();
-    if (!kbCache || kbCache.th !== th || kbCache.m.a !== m.a || kbCache.m.d !== m.d) {
-      kbCache = cacheKeyboard(th, new DOMMatrix([m.a, 0, 0, m.d, 0, 0]));
+    const tier = PLATE_FINISH[st.plate] ? st.plate : 0;
+    if (!kbCache || kbCache.th !== th || kbCache.tier !== tier || kbCache.m.a !== m.a || kbCache.m.d !== m.d) {
+      kbCache = cacheKeyboard(th, new DOMMatrix([m.a, 0, 0, m.d, 0, 0]), tier);
     }
     const { board, caps, x, y, keys, active } = kbCache;
     active.length = 0;
@@ -578,6 +633,7 @@
     ctx.resetTransform();
     ctx.drawImage(board, x + m.e, y + m.f);
     ctx.setTransform(m);
+    if (tier === 3) drawPlateShimmer(ctx, st, kbCache);
     drawKeyboardLight(ctx, st, kbCache, m);
 
     // Exclude active slots when blitting the resting caps to keep the well exposed around pressed keys.

@@ -182,9 +182,22 @@
   function renderVolumeState() {
     volumeRow.classList.toggle('is-muted', !soundMeow.checked && !soundKeys.checked);
   }
+  const keySounds = document.querySelectorAll('[data-key-sound]');
+  const keySoundRow = document.getElementById('key-sound-row');
+  function renderKeySoundRow() {
+    keySoundRow.hidden = !soundKeys.checked; // the tone only matters while key sounds are on
+  }
+  function selectKeySound(mode) {
+    for (const button of keySounds) button.setAttribute('aria-pressed', button.dataset.keySound === mode);
+  }
+  for (const button of keySounds) button.addEventListener('click', () => {
+    selectKeySound(button.dataset.keySound);
+    set('keySound', button.dataset.keySound);
+  });
 
   for (const input of switches) input.addEventListener('change', () => {
     if (input === soundMeow || input === soundKeys) renderVolumeState();
+    if (input === soundKeys) renderKeySoundRow();
     set(input.dataset.setting, input.checked);
   });
   function selectHoverFade(mode) {
@@ -285,8 +298,10 @@
     selectPeekStyle(settings.peekStyle);
     selectPrivacyMode(settings.privacyMode || 'smart');
     selectStreamStyle(settings.streamStyle || 'icons');
+    selectKeySound(settings.keySound === 'piano' ? 'piano' : 'clicky');
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
     renderVolumeState();
+    renderKeySoundRow();
     card.classList.remove('is-opening');
     setMoreOpen(false);
     card.hidden = false;

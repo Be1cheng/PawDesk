@@ -191,6 +191,13 @@
             <input type="checkbox" role="switch" data-setting="soundKeys" aria-labelledby="keys-label" aria-describedby="keys-hint" />
             <span class="switch-hint" id="keys-hint" data-i18n="soundKeysHint"></span>
           </label>
+          <div class="fade-row peek-style-row" id="key-sound-row" hidden>
+            <span id="key-sound-label" data-i18n="keySound"></span>
+            <div class="fade-picker" role="group" aria-labelledby="key-sound-label">
+              <button type="button" data-key-sound="clicky" data-i18n="keySoundClicky" aria-pressed="false"></button>
+              <button type="button" data-key-sound="piano" data-i18n="keySoundPiano" aria-pressed="false"></button>
+            </div>
+          </div>
           <div class="more-settings">
             <button class="disclosure" type="button" aria-expanded="false" aria-controls="more-content">
               <span data-i18n="menuMore"></span>

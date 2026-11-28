@@ -627,7 +627,7 @@ const inputHandlers = {
     if (soft) softDown.add(e.keycode);
     const packet = { t: 'kd', name: mask || soft ? 'Hidden' : name };
     if (soft) packet.soft = true;
-    if (mask !== 'private') packet.kpm = stats.key(now);
+    if (mask !== 'private') { packet.kpm = stats.key(now); packet.day = stats.today().keys; } // a count only, for the quiet milestones
     if (mask === 'pending') packet.pending = true;
     send('input', packet);
   },
@@ -739,7 +739,8 @@ function pickSettings(keys) {
 
 function petSettings() {
   return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'paused',
-    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity'),
+    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'keySound', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity'),
+    dayKeys: stats ? stats.today().keys : 0,
     privacy: false, keycapStyle: settings.get('privacyMode') === 'stream' ? settings.get('streamStyle') : 'keys' };
 }
 
@@ -1181,6 +1182,11 @@ function setMenuSetting({ key, value, preview }) {
       settings.set(key, value);
       pushSettings({ peekStyle: value });
       return;
+    case 'keySound':
+      if (!['clicky', 'piano'].includes(value) || settings.get(key) === value) return;
+      settings.set(key, value);
+      pushSettings({ keySound: value });
+      return;
     case 'volume': {
       if (!Number.isFinite(value)) return;
       value = Math.max(0, Math.min(1, value));
@@ -1287,7 +1293,7 @@ function setupIpc() {
   ipcMain.handle('get-settings', (e) => {
     if (fromPet(e)) return petSettings();
     if (!fromMenu(e)) return null;
-    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle', 'privacyMode', 'streamStyle']),
+    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle', 'privacyMode', 'streamStyle', 'keySound']),
       autoStart, update: updater ? { ...updater.state } : null };
   });
 }

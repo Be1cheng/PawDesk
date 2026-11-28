@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   popMode: false,
   soundMeow: true,
   soundKeys: false,
+  keySound: 'clicky', // clicky | piano: what the key sounds are while soundKeys is on
   volume: 0.6,
   alwaysOnTop: true,
   lockThrough: false,
@@ -62,6 +63,7 @@ function normalizeSettings(raw, defaults) {
   result.peekStyle = normalizePeekStyle(raw.peekStyle);
   if (['off', 'fade', 'peek'].includes(raw.hoverFade)) result.hoverFade = raw.hoverFade;
   if (['icons', 'meow'].includes(raw.streamStyle)) result.streamStyle = raw.streamStyle;
+  if (['clicky', 'piano'].includes(raw.keySound)) result.keySound = raw.keySound;
   if (['off', 'smart', 'stream'].includes(raw.privacyMode)) result.privacyMode = raw.privacyMode;
   else if (raw.privacy === true) result.privacyMode = 'stream'; // the older always-private mode
   else if (['icons', 'meow'].includes(raw.keycapStyle)) { result.privacyMode = 'stream'; result.streamStyle = raw.keycapStyle; }
