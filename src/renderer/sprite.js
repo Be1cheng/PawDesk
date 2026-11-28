@@ -52,10 +52,12 @@
     const o = origin(R, e), K = e.K;
     const pivot = { x: R.bx, y: o.y + 960 * K };                    // the seat
     const settle = st.coverSettle || 0;
-    const lean = (st.lean || 0) + (st.sway || 0) + (st.coverPose ? st.shyNod * 0.006 : 0);
-    const dx = (st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5;
+    // While the paws cover the eyes the cat sits still: no typing sway, bob, lean or wiggle.
+    const still = st.coverPose ? 0 : 1;
+    const lean = ((st.lean || 0) + (st.sway || 0)) * still;
+    const dx = ((st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5) * still;
     const peek = st.peek || 0;
-    const dy = (st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9 - (st.coverDrift || 0);
+    const dy = ((st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9) * still - (st.coverDrift || 0);
     const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05 + settle * 0.012;
     // The ears are part of the body art. Compress from the seat so the tips settle more than the eyes.
     const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014 - settle * 0.03;

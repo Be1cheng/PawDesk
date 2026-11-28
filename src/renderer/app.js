@@ -196,7 +196,6 @@
     lastKeyT = t;
     if (fx.prop && fx.prop.kind === 'fish' && !fx.prop.gone) fx.prop.gone = 0.001;
     if (suppressTyping()) {
-      if (st.coverPose && covering() && name === 'Hidden') st.shyV = 42;
       return;
     }
     let privatePress;
