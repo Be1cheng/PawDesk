@@ -40,6 +40,15 @@
   "build": {
     "appId": "io.github.be1cheng.pawdesk",
     "compression": "maximum",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "enableCookieEncryption": true,
+      "loadBrowserProcessSpecificV8Snapshot": false
+    },
     "afterPack": "scripts/after-pack.js",
     "publish": [
       {

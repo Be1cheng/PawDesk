@@ -402,6 +402,7 @@
   function applySettings(s, initial = false) {
     const visualOnly = Object.keys(s).every((key) => key === 'opacity' || key === 'hoverFade' || key === 'peekStyle');
     if ((s.privacy !== undefined && s.privacy !== settings.privacy) || (s.paused && !settings.paused)) releaseAll();
+    if (s.privacy === true && !settings.privacy) fx.clearKeycaps();
     const opacityChanged = s.opacity !== undefined && s.opacity !== settings.opacity;
     settings = { ...settings, ...s };
     if (!visualOnly) {
@@ -1308,7 +1309,7 @@
   if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) applySettings(s, true); }).catch(() => {});
 
   // exposed for the preview/test harness
-  window.__paw = {
+  if (location.pathname.endsWith('/preview.html')) window.__paw = {
     st, fx, T, pressKey, releaseKey, clickAt, feed, greet, water, soul, bye, wiggle, hiss, huh, onInput,
     setIdle: (s) => { lastInput = now() - s; }, setKpm: (v) => { kpm = v; }, setTired: (v) => { tiredOverride = v; },
     groom: () => { T.groom = now() + GROOM_DURATION; }, loaf: () => { lastInput = now() - 25; },

@@ -2,7 +2,7 @@
 const { parentPort, workerData } = require('node:worker_threads');
 const koffi = require('koffi');
 const { rawKeycode } = require('./input-keys');
-const { STOP, LAST_PACKET, PACKETS, THREAD_ID, REPORT_PACKET, WM_QUIT, WM_CHECK_INPUT, inputNow } = require('./rawinput-control');
+const { STOP, LAST_PACKET, PACKETS, THREAD_ID, REPORT_PACKET, PROBE_TOKEN, systemDll, WM_QUIT, WM_CHECK_INPUT, inputNow } = require('./rawinput-control');
 
 const WM_INPUT = 0x00ff;
 const RIDEV_REMOVE = 0x0001;
@@ -15,8 +15,8 @@ const HEADER_SIZE = 24;
 const DEVICE_SIZE = 16;
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Raw Input requires Windows x64');
-const user32 = koffi.load('user32.dll');
-const kernel32 = koffi.load('kernel32.dll');
+const user32 = koffi.load(systemDll('user32.dll'));
+const kernel32 = koffi.load(systemDll('kernel32.dll'));
 const createWindow = user32.func('intptr_t CreateWindowExW(uint32_t exStyle, str16 className, str16 name, uint32_t style, int x, int y, int w, int h, intptr_t parent, intptr_t menu, intptr_t instance, void *param)');
 const destroyWindow = user32.func('int DestroyWindow(intptr_t hwnd)');
 const registerDevices = user32.func('int RegisterRawInputDevices(const void *devices, uint32_t count, uint32_t size)');
@@ -113,7 +113,7 @@ function drainBuffer(events) {
 function drainMessages(events) {
   let count = 0;
   for (let i = 0; i < 512 && !stopping() && peekMessage(message, 0, WM_INPUT, WM_INPUT, 1); i++) {
-    if (message.readUInt32LE(8) === WM_QUIT) { Atomics.store(state, STOP, 1n); break; }
+    if (message.readUInt32LE(8) === WM_QUIT) continue;
     const raw = message.readBigInt64LE(24);
     size.writeUInt32LE(data.length);
     const length = getRawData(raw, RID_INPUT, data, size, HEADER_SIZE);
@@ -148,8 +148,9 @@ function pumpMessages(hwnd) {
   for (let i = 0; i < 64 && !stopping(); i++) {
     if (!peekMessage(message, 0, 0, WM_INPUT - 1, 1) && !peekMessage(message, 0, WM_INPUT + 1, 0xffff, 1)) return;
     const msg = message.readUInt32LE(8);
-    if (msg === WM_QUIT) { Atomics.store(state, STOP, 1n); return; }
+    if (msg === WM_QUIT) continue;
     if (msg === WM_CHECK_INPUT && !message.readBigInt64LE(0)) {
+      if (message.readBigInt64LE(24) !== Atomics.load(state, PROBE_TOKEN)) continue;
       parentPort.postMessage({ probe: Number(message.readBigUInt64LE(16)), registered: registrationsIntact(hwnd) });
     } else dispatchMessage(message);
   }

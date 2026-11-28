@@ -1,7 +1,7 @@
 /* PawDesk - global input sources and watchdog */
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
-const { LAST_PACKET, REPORT_PACKET, WM_CHECK_INPUT, createSharedState, inputNow, postToWorker, stopWorker } = require('./rawinput-control');
+const { systemDll, LAST_PACKET, REPORT_PACKET, WM_CHECK_INPUT, createSharedState, inputNow, postToWorker, stopWorker } = require('./rawinput-control');
 
 const WINDOWS = process.platform === 'win32';
 const RAW_SUPPORTED = WINDOWS && process.arch === 'x64';
@@ -11,9 +11,9 @@ const HOOK_EVENTS = { 4: 'kd', 5: 'ku', 7: 'md', 8: 'mu', 9: 'mm', 11: 'wh' };
 
 function createElevationCheck() {
   const koffi = require('koffi');
-  const user = koffi.load('user32.dll');
-  const kernel = koffi.load('kernel32.dll');
-  const advapi = koffi.load('advapi32.dll');
+  const user = koffi.load(systemDll('user32.dll'));
+  const kernel = koffi.load(systemDll('kernel32.dll'));
+  const advapi = koffi.load(systemDll('advapi32.dll'));
   const foreground = user.func('intptr_t GetForegroundWindow()');
   const windowProcess = user.func('uint32_t GetWindowThreadProcessId(intptr_t hwnd, uint32_t *pid)');
   const openProcess = kernel.func('void *OpenProcess(uint32_t access, int inherit, uint32_t pid)');
@@ -31,8 +31,10 @@ function createElevationCheck() {
     try {
       if (tokenInfo(token[0], 25, label, label.length, written)) { // TokenIntegrityLevel
         const sid = koffi.decode(label, 'void *');
-        const count = koffi.decode(subCount(sid), 'uint8_t');
-        return koffi.decode(subAuthority(sid, count - 1), 'uint32_t');
+        const countPtr = sid && subCount(sid);
+        const count = countPtr && koffi.decode(countPtr, 'uint8_t');
+        const authority = count && subAuthority(sid, count - 1);
+        return authority ? koffi.decode(authority, 'uint32_t') : null;
       }
       // An unreadable label alone says nothing about a protected foreground process.
       if (allowElevation && tokenInfo(token[0], 20, label, 4, written) && label.readUInt32LE()) return 0x3000;
@@ -57,7 +59,7 @@ function createElevationCheck() {
   };
 }
 
-function createInputBackend({ log, recentActivity, onInput, onState, onFailure }) {
+function createInputBackend({ log, allowProbe = false, recentActivity, onInput, onState, onFailure }) {
   let wanted = false, useRaw = RAW_SUPPORTED, source = null, closing = null;
   let state = 'off', watchdog = null, retry = null, retryStep = 0, logTimer = null;
   let rawFailures = 0, probeId = 0, retiring = false, elevationCheck, getKeyState, hookClock;
@@ -66,7 +68,7 @@ function createInputBackend({ log, recentActivity, onInput, onState, onFailure }
   function ctrlIsDown() {
     if (!source?.worker || state !== 'running') return true;
     try {
-      getKeyState ??= require('koffi').load('user32.dll').func('int16_t GetAsyncKeyState(int key)');
+      getKeyState ??= require('koffi').load(systemDll('user32.dll')).func('int16_t GetAsyncKeyState(int key)');
       return getKeyState(0x11) < 0; // VK_CONTROL, either side
     } catch (err) {
       log?.(`Ctrl state check failed: ${err.message}`);
@@ -105,7 +107,7 @@ function createInputBackend({ log, recentActivity, onInput, onState, onFailure }
     current.startedAt = inputNow();
     const name = current.worker ? 'Raw Input' : 'uiohook';
     log?.(`backend ${name}`);
-    if (process.env.PAWDESK_INPUT_PROBE) {
+    if (allowProbe && process.env.PAWDESK_INPUT_PROBE) {
       try { require('node:fs').writeFileSync(process.env.PAWDESK_INPUT_PROBE, name + '\n'); }
       catch (err) { console.error('[hook] input probe:', err.message); }
     }
@@ -148,10 +150,11 @@ function createInputBackend({ log, recentActivity, onInput, onState, onFailure }
   }
 
   function startFallback() {
+    delete process.env.UIOHOOK_NAPI_PREBUILD;
     const { uIOhook } = require('uiohook-napi');
     const current = source = { hook: uIOhook, startedAt: inputNow() };
     if (WINDOWS && hookClock === undefined) {
-      try { hookClock = require('koffi').load('kernel32.dll').func('uint32_t GetTickCount()'); }
+      try { hookClock = require('koffi').load(systemDll('kernel32.dll')).func('uint32_t GetTickCount()'); }
       catch (_) { hookClock = null; }
     }
     const tick = hookClock?.();

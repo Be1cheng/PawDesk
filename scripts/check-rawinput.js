@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const koffi = require('koffi');
-const { createSharedState, stopWorker } = require('../src/main/rawinput-control');
+const { createSharedState, stopWorker, systemDll } = require('../src/main/rawinput-control');
 
-const sendInput = koffi.load('user32.dll').func('uint32_t SendInput(uint32_t count, const void *inputs, int size)');
-const lastError = koffi.load('kernel32.dll').func('uint32_t GetLastError()');
+const sendInput = koffi.load(systemDll('user32.dll')).func('uint32_t SendInput(uint32_t count, const void *inputs, int size)');
+const lastError = koffi.load(systemDll('kernel32.dll')).func('uint32_t GetLastError()');
 const shared = createSharedState();
 const worker = new Worker(path.join(__dirname, '../src/main/rawinput-worker.js'), { workerData: shared.buffer });
 const F24 = 0x6b; // uiohook-compatible keycode delivered to the main process

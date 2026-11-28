@@ -7,7 +7,8 @@
  * Portable copies offer the release page. Manual checks are available without opting in.
  */
 const { app, shell } = require('electron');
-const { existsSync } = require('fs');
+const fs = require('fs');
+const { existsSync } = fs;
 const path = require('path');
 
 const RELEASES = 'https://github.com/Be1cheng/PawDesk/releases';
@@ -27,25 +28,32 @@ function createUpdater({ settings, onChange, log = () => {} }) {
   let downloading = false;
   let manualDownload = false;
   let releaseTag = null;
-  let au = null;
+  let au = null, installer = null;
   const testing = !app.isPackaged && !!process.env.PAWDESK_UPDATE_TEST &&
     existsSync(path.join(app.getAppPath(), 'dev-app-update.yml'));
   const hasConfig = app.isPackaged && existsSync(path.join(process.resourcesPath, 'app-update.yml'));
-  if (hasConfig || (app.isPackaged && state.portable) || testing) {
+  state.supported = hasConfig || (app.isPackaged && state.portable) || testing;
+
+  function initialize() {
+    if (au || !state.supported) return !!au;
     try {
       au = require('electron-updater').autoUpdater;
+      au.stagingUserIdPromise.value = Promise.resolve(require('node:crypto').randomUUID());
       au.autoDownload = false;
       au.autoInstallOnAppQuit = false;
+      au.disableWebInstaller = true;
       au.allowDowngrade = false;
       au.logger = null;
       if (testing) au.forceDevUpdateConfig = true;
       else if (!hasConfig) au.setFeedURL({ provider: 'github', owner: 'Be1cheng', repo: 'PawDesk', releaseType: 'release' });
+      listen();
+      return true;
     } catch (err) {
       log(err.message);
       au = null;
+      return false;
     }
   }
-  state.supported = !!au;
   const set = (patch) => { Object.assign(state, patch); onChange({ ...state }); };
   const canRequest = () => automatic() || manual || manualDownload;
 
@@ -69,14 +77,27 @@ function createUpdater({ settings, onChange, log = () => {} }) {
     }
   }
 
-  if (au) {
+  function listen() {
     // The updater uses its own session. Block follow-up requests from work interrupted by opt-out.
     au.netSession.webRequest.onBeforeRequest((_details, callback) => callback({ cancel: !canRequest() }));
+    au.netSession.webRequest.onBeforeSendHeaders(({ requestHeaders }, callback) => {
+      for (const name of Object.keys(requestHeaders)) {
+        if (name.toLowerCase() === 'x-user-staging-id') delete requestHeaders[name];
+      }
+      callback({ requestHeaders });
+    });
+    // BaseUpdater registers its automatic install listener after the download completes.
+    app.once('quit', (_event, code) => {
+      if (code === 0 && au.autoInstallOnAppQuit && installer && !au.quitAndInstallCalled && !verifyInstaller()) {
+        au.autoInstallOnAppQuit = false;
+      }
+    });
     au.on('download-progress', (p) => {
       const percent = Math.floor(p.percent || 0);
       if (state.status === 'downloading' && percent !== state.percent) set({ percent });
     });
     au.on('update-downloaded', (info) => {
+      installer = { file: info.downloadedFile, sha512: au.downloadedUpdateHelper?.downloadedFileInfo?.sha512 };
       releaseTag = info.tag || releaseTag;
       if (releaseTag) settings.set('updateRelease', { version: info.version, tag: releaseTag });
       set({ status: 'ready', version: info.version, percent: 100 });
@@ -86,7 +107,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
 
   async function check(byUser = false) {
     if (!byUser && !automatic()) return;
-    if (!au) {
+    if (!initialize()) {
       if (byUser) set({ status: 'unsupported' });
       return;
     }
@@ -132,9 +153,43 @@ function createUpdater({ settings, onChange, log = () => {} }) {
     return `${RELEASES}/tag/${encodeURIComponent(tag)}`;
   }
 
+  // Hash the selected artifact immediately before either install path, using bounded memory.
+  function verifyInstaller() {
+    let fd;
+    try {
+      if (!installer?.file || !installer.sha512 || (au.installerPath && au.installerPath !== installer.file)) {
+        throw new Error('Missing installer verification data');
+      }
+      fd = fs.openSync(installer.file, 'r');
+      const hash = require('node:crypto').createHash('sha512'), chunk = Buffer.allocUnsafe(256 * 1024);
+      let size;
+      while ((size = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, size));
+      if (hash.digest('base64') !== installer.sha512) throw new Error('Installer SHA-512 mismatch');
+      return true;
+    } catch (err) {
+      log(err.message);
+      return false;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
+
   // what clicking the update item / the gift does; quit(fn) plays the goodbye and then calls fn
   function apply(quit) {
-    if (state.status === 'ready' && au) { quit(() => au.quitAndInstall(true, true)); return; }
+    if (state.status === 'ready' && au) {
+      quit(() => {
+        if (verifyInstaller()) au.quitAndInstall(true, true);
+        else {
+          au.autoInstallOnAppQuit = false;
+          // Forget the in-memory cache too, so the next download checks the bytes again.
+          au.downloadedUpdateHelper?.clear().then(() => {
+            au.autoInstallOnAppQuit = automatic() && !state.portable;
+            set({ status: 'available', percent: 0 });
+          }).catch(err => log(err.message));
+        }
+      });
+      return;
+    }
     if (state.status === 'available') {
       if (state.portable) shell.openExternal(releaseUrl(state.version)).catch(() => {});
       else download(true);
@@ -142,7 +197,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
   }
 
   function start() {
-    if (!au || !automatic() || checkTimer !== null) return;
+    if (!automatic() || checkTimer !== null || !initialize()) return;
     au.autoInstallOnAppQuit = !state.portable;
     // NSIS skips registering its quit handler if auto-install was off when the download finished.
     if (au.autoInstallOnAppQuit && state.status === 'ready') au.addQuitHandler?.();

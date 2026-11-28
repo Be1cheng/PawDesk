@@ -3,21 +3,20 @@
  * Copyright (C) 2026 Be1cheng
  * SPDX-License-Identifier: GPL-3.0-only
  */
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeImage, dialog, shell, powerMonitor } = require('electron');
-const { existsSync } = require('fs');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeImage, dialog, shell, powerMonitor, session } = require('electron');
+const { existsSync, realpathSync, statSync } = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const { createInputBackend } = require('./input-backend');
-const { inputNow } = require('./rawinput-control');
+const { inputNow, systemDll } = require('./rawinput-control');
 const { keyNames, LEFT_CTRL, RIGHT_CTRL } = require('./input-keys');
-const { JsonStore, Stats, DEFAULT_SETTINGS, normalizeOpacity, normalizePeekStyle } = require('./store');
+const { JsonStore, Stats, DEFAULT_SETTINGS, MIN_SCALE, MAX_SCALE, normalizeSettings, normalizeOpacity, normalizePeekStyle } = require('./store');
 const { createUpdater, newer } = require('./updater');
 const I18N = require('../shared/i18n');
 
 const APP_ID = 'io.github.be1cheng.pawdesk';
 const BASE_W = 420;
 const BASE_H = 396;
-const MIN_SCALE = 0.4;
-const MAX_SCALE = 3;
 const MENU_W = 276;
 const MENU_H = 900;
 const TRAY_W = 204;
@@ -25,9 +24,22 @@ const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
   'reminders', 'alwaysOnTop', 'privacy', 'paused', 'checkUpdates',
 ];
-const SKINS = ['siamese']; // more cats live in extras/ until they're ready
-const DEV = process.argv.includes('--dev');
+const DEV = !app.isPackaged && process.argv.includes('--dev');
 const FADE_TEST = !app.isPackaged && process.env.PAWDESK_FADE_TEST === '1';
+
+const debugSwitches = ['remote-debugging-port', 'remote-debugging-pipe', 'remote-debugging-address',
+  'remote-debugging-socket-name', 'inspect', 'inspect-brk', 'inspect-port', 'inspect-wait', 'js-flags',
+  'inspect-publish-uid', 'debug', 'debug-brk', 'debug-port', 'auto-open-devtools-for-tabs', 'wait-for-debugger',
+  'renderer-startup-dialog', 'gpu-startup-dialog', 'utility-startup-dialog', 'wait-for-debugger-children',
+  'renderer-cmd-prefix', 'utility-cmd-prefix', 'gpu-launcher', 'remote-allow-origins'];
+function debugArgument(arg) {
+  const name = /^[-/]{1,2}([^=]+)/.exec(arg)?.[1].toLowerCase();
+  return name && (name.startsWith('inspect') || name.startsWith('remote-debugging') || debugSwitches.includes(name));
+}
+if (app.isPackaged && (debugSwitches.some(name => app.commandLine.hasSwitch(name)) || process.argv.some(debugArgument))) {
+  app.exit(1);
+  return;
+}
 
 for (const name of ['disable-background-networking', 'disable-component-update', 'disable-http-cache']) {
   app.commandLine.appendSwitch(name);
@@ -137,6 +149,13 @@ function setWindowBounds(bounds) {
   if (!drag) syncGiftPosition();
 }
 
+const localPages = new WeakMap();
+function loadPage(panel, name) {
+  const file = path.join(__dirname, '..', 'renderer', name);
+  localPages.set(panel.webContents, pathToFileURL(file).href);
+  return panel.loadFile(file);
+}
+
 function createWindow() {
   const size = sizeFor(settings.get('scale'));
   let pos = { x: settings.get('x'), y: settings.get('y') };
@@ -163,6 +182,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: DEV,
       backgroundThrottling: false,
       spellcheck: false,
       autoplayPolicy: 'no-user-gesture-required',
@@ -174,7 +194,7 @@ function createWindow() {
   if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setIgnore(true);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  loadPage(win, 'index.html');
   win.webContents.on('did-finish-load', () => {
     pushSettings();
     send('hook-active', hookRunning);
@@ -186,7 +206,7 @@ function createWindow() {
   win.on('closed', () => { stopCursorPoll(); win = null; winBounds = null; });
   win.on('hide', () => { clearCtrl(); stopCursorPoll(); closeMenu(); });
   win.on('show', clearCtrl);
-  if (process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
+  if (DEV && process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 
   // developer aid: PAWDESK_DEMO=1 plays a scripted sequence of synthetic events (for visual testing)
   if (!app.isPackaged && process.env.PAWDESK_DEMO === 'mouse') { // mouse-only demo: move around, click left and right
@@ -363,7 +383,7 @@ function pollCursor() {
   if (process.platform === 'win32' && !fake && (sampleLeft || mouseButtons.size || drag)) {
     try {
       if (pollCursor.keyState === undefined) {
-        const user = require('koffi').load('user32.dll');
+        const user = require('koffi').load(systemDll('user32.dll'));
         pollCursor.keyState = user.func('int16_t GetAsyncKeyState(int key)');
         pollCursor.metrics = user.func('int GetSystemMetrics(int index)');
       }
@@ -431,7 +451,17 @@ function endDrag() {
 
 /* ---------------------------------------------------------------- input hook */
 
-const exePath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+function exePath() {
+  const dir = process.env.PORTABLE_EXECUTABLE_DIR, file = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (!dir || !file || !path.isAbsolute(dir) || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.exe') return process.execPath;
+  try {
+    const target = realpathSync(file);
+    const relative = path.relative(realpathSync(dir), target);
+    if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) &&
+        path.extname(target).toLowerCase() === '.exe' && statSync(target).isFile()) return target;
+  } catch (_) { /* missing portable launcher */ }
+  return process.execPath;
+}
 // a source run (npm start) is `electron.exe <project dir>`: the login item needs that argument too
 const sourceLoginArgs = () => (app.isPackaged ? [] : [path.resolve(process.argv[1] || '.')]);
 const loginArgs = () => [...sourceLoginArgs(), '--startup'];
@@ -444,7 +474,7 @@ let hookRunning = false;
 function clearCtrl() {
   if (!ctrlKeys.size) return;
   ctrlKeys.clear();
-  send('modifier', { ctrl: false });
+  if (settings.get('hoverFade') === 'peek') send('modifier', { ctrl: false });
 }
 
 function reconcileCtrl(e) {
@@ -530,7 +560,7 @@ function trackCtrl(e, down) {
   if (down) {
     if (!menuOpen && !trayAnchor && !trayWin?.isVisible()) ctrlKeys.add(code);
   } else ctrlKeys.delete(code);
-  if (ctrl !== !!ctrlKeys.size) send('modifier', { ctrl: !!ctrlKeys.size });
+  if (ctrl !== !!ctrlKeys.size && settings.get('hoverFade') === 'peek') send('modifier', { ctrl: !!ctrlKeys.size });
 }
 
 function inputKeyName(keycode) {
@@ -591,7 +621,7 @@ function recentSystemInput(lastPacket, now) {
 function startHook() {
   const log = !app.isPackaged && process.env.PAWDESK_INPUT_LOG === '1' ? line => console.log('[input]', line) : null;
   inputBackend = createInputBackend({
-    log,
+    log, allowProbe: !app.isPackaged,
     recentActivity: recentSystemInput,
     onInput: (type, event) => inputHandlers[type](event),
     onState: onHookState,
@@ -648,7 +678,16 @@ function reminderTick() {
 
 /* ---------------------------------------------------------------- menus */
 
-function pushSettings(data = { ...settings.data, opacity: opacityPreview ?? settings.get('opacity') }) {
+function pickSettings(keys) {
+  return Object.fromEntries(keys.map(key => [key, settings.get(key)]));
+}
+
+function petSettings() {
+  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'privacy', 'paused',
+    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough']), opacity: opacityPreview ?? settings.get('opacity') };
+}
+
+function pushSettings(data = petSettings()) {
   send('settings', data);
 }
 
@@ -670,6 +709,7 @@ function showPeekHint() {
 function setHoverFade(mode) {
   if (mode !== 'off' && mode !== 'fade' && mode !== 'peek') return;
   if (settings.get('hoverFade') === mode) return;
+  clearCtrl();
   settings.set('hoverFade', mode);
   if (mode !== 'off') settings.set('lastHoverFade', mode);
   showPeekHint();
@@ -713,7 +753,7 @@ function rebuildMenus() {
 function showTrayBalloon(content, url = null) {
   if (!tray || process.platform !== 'win32') return;
   balloonUrl = url; // clicking the balloon opens this page (only the "updated" note has one)
-  try { tray.displayBalloon({ title: S().appName, content, iconType: 'info' }); } catch (_) { /* ignore */ }
+  try { tray.displayBalloon({ title: S().appName, content, iconType: 'info' }); } catch (_) { balloonUrl = null; }
 }
 
 function showAbout() {
@@ -734,7 +774,12 @@ function createTray() {
   tray = new Tray(img);
   tray.on('click', () => { closeTrayMenu(); toggleVisible(); });
   tray.on('right-click', openTrayMenu);
-  tray.on('balloon-click', () => { if (balloonUrl) shell.openExternal(balloonUrl).catch(() => {}); balloonUrl = null; });
+  tray.on('balloon-closed', () => { balloonUrl = null; });
+  tray.on('balloon-click', () => {
+    const url = balloonUrl;
+    balloonUrl = null;
+    if (url?.startsWith('https://github.com/Be1cheng/PawDesk/')) shell.openExternal(url).catch(() => {});
+  });
   rebuildMenus();
 }
 
@@ -803,7 +848,7 @@ function openStats() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, spellcheck: false, devTools: DEV },
   });
   statsWin.setMenu(null);
-  statsWin.loadFile(path.join(__dirname, '..', 'renderer', 'stats.html'));
+  loadPage(statsWin, 'stats.html');
   statsWin.on('closed', () => { statsWin = null; });
 }
 
@@ -936,7 +981,7 @@ function openMenu() {
     e.preventDefault();
     closeMenu();
   });
-  panel.loadFile(path.join(__dirname, '..', 'renderer', 'menu.html')).then(() => {
+  loadPage(panel, 'menu.html').then(() => {
     if (menuOpen && !panel.isDestroyed()) panel.webContents.send('menu-open');
   }).catch((err) => {
     if (panel.isDestroyed()) return;
@@ -990,7 +1035,7 @@ function openTrayMenu() {
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key === 'Escape' && input.type === 'keyDown') { e.preventDefault(); closeTrayMenu(); }
   });
-  panel.loadFile(path.join(__dirname, '..', 'renderer', 'tray.html'))
+  loadPage(panel, 'tray.html')
     .then(() => { if (!panel.isDestroyed()) panel.webContents.send('tray-open', trayState()); })
     .catch((err) => { console.error('[tray]', err.message); if (!panel.isDestroyed()) panel.destroy(); });
 }
@@ -1098,8 +1143,13 @@ function setMenuSetting({ key, value, preview }) {
 /* ---------------------------------------------------------------- ipc */
 
 function setupIpc() {
-  const fromPet = (e) => win && !win.isDestroyed() && e.sender === win.webContents;
-  const fromMenu = (e) => menuWin && !menuWin.isDestroyed() && e.sender === menuWin.webContents;
+  function fromWindow(e, panel) {
+    if (!panel || panel.isDestroyed() || e.sender !== panel.webContents) return false;
+    const frame = e.senderFrame;
+    return !!frame && frame === e.sender.mainFrame && frame.url === localPages.get(e.sender);
+  }
+  const fromPet = e => fromWindow(e, win);
+  const fromMenu = e => fromWindow(e, menuWin);
   const menuActions = {
     feed: () => send('feed'),
     pet: () => act('wiggle'),
@@ -1109,7 +1159,9 @@ function setupIpc() {
     quit: quitWithGoodbye,
     close: () => {}, // the handler below already closes the panel
   };
-  ipcMain.on('set-ignore', (e, state) => { if (fromPet(e) && state) setIgnore(!!state.ignore, state.propActive === true); });
+  ipcMain.on('set-ignore', (e, state) => {
+    if (fromPet(e) && typeof state?.ignore === 'boolean' && typeof state.propActive === 'boolean') setIgnore(state.ignore, state.propActive);
+  });
   ipcMain.on('pointer-released', (e) => { if (fromPet(e) && ignoring === false) clearMouseButtons(); });
   ipcMain.on('drag-start', (e) => {
     if (!fromPet(e) || powerBlocks.size) return;
@@ -1119,7 +1171,9 @@ function setupIpc() {
     pollCursor();
   });
   ipcMain.handle('drag-end', (e) => (fromPet(e) ? endDrag() : false));
-  ipcMain.on('scale-step', (e, dir) => { if (fromPet(e)) setScale(settings.get('scale') * (dir > 0 ? 1.08 : 1 / 1.08)); });
+  ipcMain.on('scale-step', (e, dir) => {
+    if (fromPet(e) && (dir === 1 || dir === -1)) setScale(settings.get('scale') * (dir === 1 ? 1.08 : 1 / 1.08));
+  });
   ipcMain.on('context-menu', (e) => { if (fromPet(e)) openMenu(); });
   ipcMain.on('menu-ready', (e) => {
     if (!fromMenu(e) || !menuOpen || !win?.isVisible()) return;
@@ -1146,20 +1200,26 @@ function setupIpc() {
   ipcMain.on('update-apply', (e) => {
     if (fromPet(e) && updater?.state.status === 'ready') updater.apply(quitForUpdate);
   });
-  const fromTray = (e) => trayWin && !trayWin.isDestroyed() && e.sender === trayWin.webContents;
+  const fromTray = e => fromWindow(e, trayWin);
   ipcMain.on('tray-ready', (e, height) => { if (fromTray(e) && Number.isFinite(height)) placeTrayMenu(height); });
   ipcMain.on('tray-action', (e, action) => { if (fromTray(e) && typeof action === 'string') trayAction(action); });
-  ipcMain.handle('get-stats', () => {
+  ipcMain.handle('get-stats', (e) => {
+    if (fromMenu(e)) {
+      const { keys, clicks } = stats.today();
+      return { today: { keys, clicks } };
+    }
+    if (!fromWindow(e, statsWin)) return null;
     const t = stats.today();
     return {
       lang: settings.get('lang'), today: t, totalKeys: stats.data.totalKeys,
-      totalClicks: stats.data.totalClicks, week: stats.lastDays(7), skin: settings.get('skin'),
+      totalClicks: stats.data.totalClicks, week: stats.lastDays(7),
     };
   });
   ipcMain.handle('get-settings', (e) => {
-    const data = { ...settings.data };
-    if (fromMenu(e)) { data.autoStart = autoStart; data.update = updater ? { ...updater.state } : null; }
-    return data;
+    if (fromPet(e)) return petSettings();
+    if (!fromMenu(e)) return null;
+    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle']),
+      autoStart, update: updater ? { ...updater.state } : null };
   });
 }
 
@@ -1170,26 +1230,29 @@ app.on('second-instance', (_event, argv) => {
 });
 
 app.on('web-contents-created', (_, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  for (const event of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
+    contents.on(event, e => { if (e.url !== localPages.get(contents) || !e.isMainFrame) e.preventDefault(); });
+  }
+  contents.on('will-attach-webview', e => e.preventDefault());
   contents.on('before-input-event', () => { lastKeyboardActivity = inputNow(); });
 });
 
 app.whenReady().then(() => {
+  const local = session.defaultSession;
+  local.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  local.setPermissionCheckHandler(() => false);
+  local.webRequest.onBeforeRequest(({ url }, callback) => {
+    const allowed = /^(?:data|blob|devtools):/.test(url) || (url.startsWith('file:///') && !url.startsWith('file:////'));
+    callback({ cancel: !allowed });
+  });
   const dir = app.getPath('userData');
   const file = path.join(dir, 'settings.json');
   const defaults = existsSync(file) ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, lang: app.getLocale().startsWith('zh') ? 'zh' : 'en' };
   settings = new JsonStore(file, defaults);
-  settings.data.checkUpdates = settings.get('checkUpdates') === true;
-  if (Object.hasOwn(settings.data, 'autoUpdate')) {
-    delete settings.data.autoUpdate;
-    settings.save();
-  }
-  settings.data.opacity = normalizeOpacity(settings.get('opacity'));
-  settings.data.peekStyle = normalizePeekStyle(settings.get('peekStyle'));
-  if (!['off', 'fade', 'peek'].includes(settings.get('hoverFade'))) settings.data.hoverFade = DEFAULT_SETTINGS.hoverFade;
-  if (settings.get('lastHoverFade') !== 'peek') {
-    settings.data.lastHoverFade = settings.get('hoverFade') === 'peek' ? 'peek' : 'fade';
-  }
-  if (!SKINS.includes(settings.get('skin'))) settings.set('skin', SKINS[0]);
+  const raw = settings.data;
+  settings.data = normalizeSettings(raw, defaults);
+  if (JSON.stringify(settings.data) !== JSON.stringify(raw)) settings.save();
   stats = new Stats(path.join(dir, 'stats.json'));
   const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
   autoStart = loginItem.openAtLogin;

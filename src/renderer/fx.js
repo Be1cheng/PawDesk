@@ -275,6 +275,11 @@
       }
     }
 
+    clearKeycaps() {
+      this.caps.length = 0;
+      capSprites.clear();
+    }
+
     drawProp(ctx, st) {
       const p = this.prop; if (!p) return;
       const pop = Math.min(1, p.age * 5) * (p.gone ? Math.max(0, 1 - p.gone * 2) : 1);

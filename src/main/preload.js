@@ -5,6 +5,8 @@ const ON = ['cursor', 'input', 'settings', 'act', 'held', 'feed', 'visible', 'mo
 const SEND = ['set-ignore', 'pointer-released', 'drag-start', 'scale-step', 'context-menu', 'menu-ready', 'menu-setting', 'menu-action', 'tray-ready', 'tray-action', 'menu-update', 'update-apply'];
 const INVOKE = ['drag-end', 'get-stats', 'get-settings'];
 
+for (const event of ['dragover', 'drop']) window.addEventListener(event, e => e.preventDefault(), true);
+
 contextBridge.exposeInMainWorld('paw', {
   on(ch, cb) { if (ON.includes(ch)) ipcRenderer.on(ch, (_e, d) => cb(d)); },
   send(ch, d) { if (SEND.includes(ch)) ipcRenderer.send(ch, d); },
