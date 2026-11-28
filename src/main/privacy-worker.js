@@ -73,6 +73,7 @@ function createClassifier() {
   const fieldName = method(55, 'int32_t', ['_Out_ void **']), automationId = method(61, 'int32_t', ['_Out_ void **']);
   const client = [null], cache = [null];
   let initialized = false;
+  let lastNative = false; // the focused field has its own window, so a focus change always changes the HWND
 
   function check(hr) { if (hr < 0) throw new Error('UI Automation unavailable'); }
   function dispose() {
@@ -116,6 +117,7 @@ function createClassifier() {
     const cls = getText(className, expected.focus);
     // A native edit has its own HWND. Browser and XAML hosts can contain many virtual edits.
     const nativeEdit = /^(?:edit$|richedit|windowsforms\d+\.(?:edit|richedit)\.)/i.test(cls);
+    lastNative = nativeEdit;
     if (nativeEdit) check(elementFromHandle(client[0], expected.focus, cache[0], element));
     else {
       if (!sameFocus(expected, readFocus())) return 'unknown';
@@ -163,7 +165,7 @@ function createClassifier() {
     if (reason === 'password') sticky.set(hwnd, { pid, titleHash: titleHash(), until: performance.now() + 120000 });
     return reason;
   }
-  return { classify, dispose, sticky };
+  return { classify, dispose, sticky, native: () => lastNative };
 }
 
 if (!isMainThread) {
@@ -175,7 +177,7 @@ if (!isMainThread) {
       classifier ??= createClassifier();
       reason = classifier.classify(focus);
     } catch (_) { /* fail closed; retry on subsequent input */ }
-    parentPort.postMessage({ id, reason, sticky: classifier && [...classifier.sticky] });
+    parentPort.postMessage({ id, reason, native: !!classifier?.native(), sticky: classifier && [...classifier.sticky] });
   });
 }
 

@@ -5,7 +5,10 @@ const { createFocusReader, sameFocus } = require('./privacy-worker');
 
 const NAVIGATES = new Set(['Tab', 'Enter', 'NumpadEnter', 'Escape']);
 const TYPING = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Space|Backspace|Delete|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote)$/;
-const DEADLINE = 350, RETRY = 1000, FRESH = 3000, HOLD = 1500;
+// A public verdict is trusted for FRESH ms in a native edit (its own window), but only SHARED_FRESH ms in hosts
+// where every field shares one window (browsers, Electron, XAML): a script can move focus without a click there.
+const DEADLINE = 350, RETRY = 1000, FRESH = 3000, SHARED_FRESH = 1000, HOLD = 1500;
+const MODIFIER = /^(?:Shift|Ctrl|Alt|Meta)(?:Right)?$|^CapsLock$/;
 
 function startWorker(sticky) {
   const file = path.join(__dirname, 'privacy-worker.js');
@@ -50,7 +53,7 @@ function createInputPrivacy(onChange, log) {
   function getWorker() {
     if (worker) return worker;
     const current = worker = startWorker(sticky);
-    current.on('message', ({ id, reason, sticky: windows }) => {
+    current.on('message', ({ id, reason, native, sticky: windows }) => {
       if (current !== worker || id !== pending?.id) return;
       if (windows) sticky = windows; // preserves password windows if a later provider hangs
       const request = pending;
@@ -60,7 +63,7 @@ function createInputPrivacy(onChange, log) {
       if (performance.now() >= request.deadline || reason === 'unknown') { failed(); log?.('unknown'); return; }
       publicField = reason === 'public';
       privateField = !publicField;
-      freshUntil = performance.now() + FRESH;
+      freshUntil = performance.now() + (native ? FRESH : SHARED_FRESH);
       // the key that started this check is already hidden; show the cover pose only for a confirmed private field
       if (privateField && performance.now() - lastKey < 600) privateKey(performance.now());
       log?.(reason);
@@ -91,7 +94,8 @@ function createInputPrivacy(onChange, log) {
     try {
       readFocus ??= createFocusReader();
       const next = readFocus();
-      if (!sameFocus(focus, next) || NAVIGATES.has(name)) invalidate();
+      // any key that can move the caret or focus (Tab, arrows, PageUp, F-keys, shortcuts) asks again before the next typed key
+      if (!sameFocus(focus, next) || NAVIGATES.has(name) || (!TYPING.test(name) && !MODIFIER.test(name))) invalidate();
       focus = next;
       if (focus && now >= freshUntil && now >= retryAt && TYPING.test(name)) {
         if (pending?.timedOut && !retiring) {
