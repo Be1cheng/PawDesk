@@ -26,6 +26,7 @@
     dilate: 0.2, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
     tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, peek: 0, bob: 0, spin: 0, spinPhase: 0,
     jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
+    coverLift: 0, coverBlink: 0, coverPose: null, coverSettle: 0, shyNod: 0, shyV: 0,
     paws: [mkPaw(S.keyPoint(0.36, 0.2)), mkPaw(S.keyPoint(0.55, 0.2))],
     mouse: { ox: 0, oy: 0, l: 0, r: 0, wheel: 0, x: S.MOUSE.x, y: S.MOUSE.y, gripped: false },
     hand: { ox: 0, oy: 0 }, // where the cat WANTS to move the mouse (from the real cursor's motion)
@@ -54,6 +55,9 @@
   const heldKeys = new Map();
   const privateKeys = ['F', 'J', 'D', 'K'];
   const privatePresses = []; // FIFO: main sends the same name for every private key event
+  let privateInput = false, coverPhase = 0, coverChangedAt = -Infinity, nextCoverPeek = Infinity;
+  const covering = () => privateInput && !settings.privacy;
+  const suppressTyping = () => !settings.privacy && (privateInput || coverPhase > 0 || st.coverBlink > 0);
   const recentKeys = [], backspaces = [], pokes = [];
   let wasSleeping = false;
   let hover = null, ignoring = true;
@@ -184,6 +188,15 @@
     for (const p of st.paws) { p.held = false; p.key = null; }
   }
   function pressKey(name, synthetic) {
+    const t = now();
+    wake(true);
+    if (!streakStart || t - lastKeyT > 180) streakStart = t;
+    lastKeyT = t;
+    if (fx.prop && fx.prop.kind === 'fish' && !fx.prop.gone) fx.prop.gone = 0.001;
+    if (suppressTyping()) {
+      if (st.coverPose && covering() && name === 'Hidden') st.shyV = 42;
+      return;
+    }
     let privatePress;
     if (name === 'Hidden') {
       name = privateKeys[privAlt++ % privateKeys.length];
@@ -191,8 +204,6 @@
       privatePresses.push(privatePress);
     }
     const k = KB.keyFor(name);
-    const t = now();
-    wake(true);
     const holder = privatePress || (synthetic ? name + '#' + t : name);
     (capHolders[k.name] = capHolders[k.name] || new Map()).set(holder, t);
     st.keysDown[k.name] = true;
@@ -237,9 +248,6 @@
       A.key(kind);
     }
     if (settings.popMode) { T.pop = t + 0.2; A.pop(); }
-    if (!streakStart || t - lastKeyT > 180) streakStart = t;
-    lastKeyT = t;
-    if (fx.prop && fx.prop.kind === 'fish' && !fx.prop.gone) fx.prop.gone = 0.001; // back to work: hide the fish
     huntPhase = 0; hunt = 0;
     if (synthetic) return;
     recentKeys.push(t); prune(recentKeys, 0.4);
@@ -247,6 +255,7 @@
     if (name === 'Backspace') { backspaces.push(t); prune(backspaces, 3); if (backspaces.length >= 7) huh(); }
   }
   function releaseKey(name) {
+    if (suppressTyping() || (name === 'Hidden' && !privatePresses.length)) return;
     if (settings.soundKeys) A.keyUp(!settings.privacy && name === 'Space' ? 'spaceUp' : 'up');
     if (name === 'Hidden') {
       const press = privatePresses.shift();
@@ -300,7 +309,24 @@
     }
   }
 
-  paw.on('input', (e) => { onInput(e); pokeLoop(); });
+  function clearTyping() {
+    // Preserve each paw's current height, including a strike interrupted in midair.
+    for (const p of st.paws) { p.strike = null; p.key = null; p.lastHit = -9; }
+    releaseAll();
+    fx.clearKeycaps();
+    st.keyHeat = {};
+    lastKeyPos = null; lastPawT = -9;
+  }
+  paw.on('private-input', ({ on }) => {
+    if (privateInput === on) return;
+    privateInput = on; coverChangedAt = now();
+    if (covering()) clearTyping();
+    pokeLoop();
+  });
+  paw.on('input', (e) => {
+    onInput(e);
+    if (!(covering() && (e.t === 'kd' || e.t === 'ku'))) pokeLoop();
+  });
   paw.on('cursor', (c) => {
     const hadCursor = hasCursor;
     if (!hasCursor) { hasCursor = true; ignoring = null; }
@@ -400,11 +426,13 @@
   }
 
   function applySettings(s, initial = false) {
+    const wasCovering = covering();
     const visualOnly = Object.keys(s).every((key) => key === 'opacity' || key === 'hoverFade' || key === 'peekStyle');
     if ((s.privacy !== undefined && s.privacy !== settings.privacy) || (s.paused && !settings.paused)) releaseAll();
     if (s.privacy === true && !settings.privacy) fx.clearKeycaps();
     const opacityChanged = s.opacity !== undefined && s.opacity !== settings.opacity;
     settings = { ...settings, ...s };
+    if (!wasCovering && covering()) clearTyping();
     if (!visualOnly) {
       st.showMouse = settings.showMouse;
       A.configure(settings);
@@ -824,6 +852,42 @@
   const ease = (u) => 1 - (1 - u) * (1 - u);
   const GROOM_DURATION = 2.8;
 
+  const LIFT_END = 0.13, MID_END = LIFT_END + 0.11, COVER_END = MID_END + 0.12;
+  function updateCover(dt, t, available) {
+    // Focus can change between idle frames. Only count time spent on this side of the switch.
+    dt = Math.min(dt, t - coverChangedAt);
+    const up = covering() && available;
+    if (!available || settings.privacy) {
+      coverPhase = st.coverBlink = st.shyNod = st.shyV = 0;
+    } else if (up) {
+      coverPhase = Math.min(COVER_END, coverPhase + dt);
+    } else {
+      // Leave cover through the chin drawing, even if focus changes halfway through a peek.
+      const midLeft = Math.max(0, Math.min(coverPhase, MID_END) - LIFT_END);
+      const lowering = Math.max(0, dt - midLeft);
+      coverPhase = Math.max(0, Math.min(coverPhase, MID_END) - Math.min(dt, midLeft) - lowering * LIFT_END / 0.15);
+      if (!coverPhase) st.coverBlink = Math.max(0, st.coverBlink - dt / 0.10);
+    }
+    const lift = Math.min(1, coverPhase / LIFT_END);
+    st.coverLift = lift * lift * (3 - 2 * lift);
+    if (up) st.coverBlink = Math.max(st.coverBlink, st.coverLift);
+    st.coverPose = coverPhase < LIFT_END ? null : coverPhase < MID_END ? 'mid' : 'cover';
+    const settle = S.clamp((coverPhase - MID_END) / (COVER_END - MID_END), 0, 1);
+    st.coverSettle = Math.sin(settle * Math.PI) ** 2;
+
+    if (coverPhase < COVER_END) nextCoverPeek = Infinity;
+    else if (nextCoverPeek === Infinity) nextCoverPeek = t + 4;
+    else if (t >= nextCoverPeek) {
+      if (t - nextCoverPeek < 0.35) st.coverPose = 'mid';
+      else nextCoverPeek = t + rnd(6, 9) - 0.35;
+    }
+    if (st.shyV || st.shyNod) {
+      spring(st, 'shyNod', 'shyV', 0, 240, 24, dt);
+      st.shyNod = Math.min(1.6, st.shyNod);
+      if (Math.abs(st.shyV) + Math.abs(st.shyNod) < 0.01) st.shyNod = st.shyV = 0;
+    }
+  }
+
   // toes move like fingers: they curl in while the paw lifts, one toe reaches out and taps the key,
   // they wrap over the mouse and click its buttons, dangle loosely when the cat is picked up,
   // and now and then a resting paw kneads a little
@@ -833,6 +897,8 @@
     const all = (v) => { tt[0] = tt[1] = tt[2] = tt[3] = v; };
     if (st.held) {
       for (let k = 0; k < 4; k++) tt[k] = -0.2 + 0.3 * Math.sin(t * 3.2 + k * 0.9 + i * 2); splay = 0.7; rate = 10;
+    } else if (st.coverLift > 0) {
+      all(0); // relaxed toes as the paws leave the keys
     } else if (p.strike) {
       const u = Math.min(1, (tn - p.strike.t0) / p.strike.dur);
       all(0.7);                                            // the other toes tuck in
@@ -907,7 +973,7 @@
     st.huh = approach(st.huh, on('huh') ? 1 : 0, 8, dt);
     st.shock = approach(st.shock, on('shock') ? 1 : 0, 10, dt);
     st.cry = approach(st.cry, on('cry') ? 1 : 0, 8, dt);
-    const feverTarget = kpm >= 240 && tn - lastKeyT < 1.5 ? 1 : 0;
+    const feverTarget = kpm >= 240 && tn - lastPawT < 1.5 ? 1 : 0;
     st.fever = approach(st.fever, feverTarget, feverTarget ? 2.5 : 1.2, dt);
     if (tn - lastKeyT > 1.2) kpm = Math.max(0, kpm - dt * 60);
     // 班味: dark circles after ~40 min of continuous typing
@@ -1065,6 +1131,12 @@
     st.blepping = licking || on('blep') || (st.fever > 0.6 && Math.sin(t * 0.7) > 0.6); // concentration blep while typing fast
     st.yawning = yawnT >= 0;
     updateFish(dt, tn);
+    if (privateInput || coverPhase || st.coverBlink || st.shyNod || st.shyV) {
+      updateCover(dt, tn, !(st.held || loafing || sleeping || fishCatch || st.chewing || stretching ||
+        grooming || moyu || huntPhase || on('wiggle') || on('wave') || on('happy') || st.squish || st.meowing ||
+        st.yawning || on('hiss') || on('blep') || on('surprise') || st.dizzy || st.popping ||
+        on('tongue') || on('slowBlink') || on('huh') || on('shock')));
+    }
     if (fishCatch && fishCatch.gulp < 0) { // eyes locked on the falling fish
       const fp = fishCatch.p;
       st.eye.x = S.clamp((fp.x - R.hx) / 50, -1, 1); st.eye.y = S.clamp((fp.y - R.hy) / 50, -1, 1);
@@ -1099,7 +1171,7 @@
     }
 
     // --- paws
-    const waving = on('wave') && tn - lastKeyT > 0.4;
+    const waving = on('wave') && tn - lastPawT > 0.4;
     st.paws.forEach((p, i) => {
       const side = i ? 1 : -1;
       if (p.strike) { // explicit lift -> press tween, no spring lag
@@ -1123,7 +1195,7 @@
         const r = restR(); p.tx = r.x + 6 + Math.sin(t * 10) * 7; p.ty = r.y; zt = 18;
       } else if (p.held && tn - p.lastHit < 2) {
         // keep pressing the held key
-      } else if (i === 0 && mouseInUse(tn) && tn - p.lastHit > 0.45) {
+      } else if (i === 0 && !st.coverLift && mouseInUse(tn) && tn - p.lastHit > 0.45) {
         // the paw first reaches the mouse where it lies, grips it, then moves it around itself
         const m = S.mousePos(st);
         if (!st.mouse.gripped) { p.tx = m.x; p.ty = m.y - GRIP; }
@@ -1159,7 +1231,7 @@
     st.hand.ox = approach(st.hand.ox, 0, 1.6, dt); st.hand.oy = approach(st.hand.oy, 0, 1.6, dt);
     { // grip: while the paw sits on the mouse, the mouse goes wherever the paw pushes it (never the other way round)
       const p = st.paws[0], m = S.mousePos(st);
-      const onIt = mouseInUse(tn) && !p.strike && tn - p.lastHit > 0.45 && Math.hypot(p.x - m.x, p.y + GRIP - m.y) < 7;
+      const onIt = !st.coverLift && mouseInUse(tn) && !p.strike && tn - p.lastHit > 0.45 && Math.hypot(p.x - m.x, p.y + GRIP - m.y) < 7;
       st.mouse.gripped = onIt;
       if (onIt) {
         st.mouse.x = p.x; st.mouse.y = p.y + GRIP;
@@ -1276,9 +1348,10 @@
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const action = fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+    const coverMoving = coverPhase > 0 && coverPhase < COVER_END || !coverPhase && st.coverBlink > 0;
+    const action = coverMoving || fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastPawT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
       || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
-    const lively = t - cursor.moved < 1.2 || t - lastInput < 3;
+    const lively = t - cursor.moved < 1.2 || !covering() && t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
   }
 
@@ -1309,6 +1382,15 @@
   if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) applySettings(s, true); }).catch(() => {});
 
   // exposed for the preview/test harness
+  if (location.pathname.endsWith('/preview.html') && paw.emit) {
+    const panel = document.getElementById('panel');
+    for (const on of [true, false]) {
+      const button = document.createElement('button');
+      button.textContent = on ? 'Private on' : 'Private off';
+      button.onclick = () => paw.emit('private-input', { on });
+      panel.insertBefore(button, panel.querySelector('p'));
+    }
+  }
   if (location.pathname.endsWith('/preview.html')) window.__paw = {
     st, fx, T, pressKey, releaseKey, clickAt, feed, greet, water, soul, bye, wiggle, hiss, huh, onInput,
     setIdle: (s) => { lastInput = now() - s; }, setKpm: (v) => { kpm = v; }, setTired: (v) => { tiredOverride = v; },

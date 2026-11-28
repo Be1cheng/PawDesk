@@ -15,7 +15,7 @@
   function load(cat, base = '../../') {
     if (cache[cat]) return cache[cat];
     const dir = `${base}assets/cats/${cat}/`;
-    const entry = { ready: false, faces: {}, rig: null };
+    const entry = { ready: false, faces: {}, poses: {}, rig: null };
     cache[cat] = entry;
     const rigP = root.PawRigs && root.PawRigs[cat] ? Promise.resolve(root.PawRigs[cat]) : fetch(dir + 'rig.json').then((r) => r.json());
     rigP.then((rig) => {
@@ -26,6 +26,7 @@
       entry.legL = img(dir + 'leg_l.webp');
       entry.legR = img(dir + 'leg_r.webp');
       for (const f of rig.faces) entry.faces[f.name] = { img: img(dir + `face_${f.name}.webp`), box: f.box };
+      for (const p of rig.poses || []) entry.poses[p.name] = { img: img(dir + `pose_${p.name}.webp`), box: p.box };
       entry.ready = true;
     }).catch((e) => console.error('sprite load failed', cat, e));
     return entry;
@@ -44,13 +45,14 @@
   function bodyXform(st, R, e) {
     const o = origin(R, e), K = e.K;
     const pivot = { x: R.bx, y: o.y + 960 * K };                    // the seat
-    const lean = (st.lean || 0) + (st.sway || 0);
+    const settle = st.coverSettle || 0;
+    const lean = (st.lean || 0) + (st.sway || 0) + (st.coverPose ? st.shyNod * 0.006 : 0);
     const dx = (st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5;
     const peek = st.peek || 0;
     const dy = (st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9;
-    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05;
+    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05 + settle * 0.012;
     // The ears are part of the body art. Compress from the seat so the tips settle more than the eyes.
-    const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014;
+    const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014 - settle * 0.03;
     const c = Math.cos(lean), s = Math.sin(lean);
     return {
       o, K, pivot, lean, dx, dy, sx, sy,
@@ -73,18 +75,23 @@
     if (st.chewing && has('meow')) return Math.sin(st.t * 22) > 0 ? 'meow' : 'base';
     if (st.meowing && has('meow')) return 'meow';
     if (st.happy > 0.5 && has('happy')) return 'happy';
-    if ((st.lid > 0.92 || (st.blink || 0) > 0.55) && has('blink')) return 'blink';
+    if ((st.lid > 0.92 || Math.max(st.blink || 0, st.coverBlink || 0) > 0.55) && has('blink')) return 'blink';
     if (st.blepping && has('blep')) return 'blep';
     return 'base';
   }
   const fade = { cur: 'base', prev: null, t: 1 };
-  function drawFace(ctx, e, o, st) {
+  function drawFace(ctx, e, o, st, want) {
     const K = e.K;
-    const has = (n) => !!e.faces[n];
-    const want = pickFace(st, has);
+    // The soft face cut can include a sliver of the stationary tail beside the whiskers.
+    if (e.rig.tailEdge) {
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(o.x + e.rig.size * K, o.y);
+      for (const [x, y] of e.rig.tailEdge) ctx.lineTo(o.x + x * K, o.y + y * K);
+      ctx.lineTo(o.x, o.y + e.rig.size * K); ctx.closePath(); ctx.clip();
+    }
+    const blink = Math.max(st.blink || 0, st.coverBlink || 0);
     if (want !== fade.cur) {
       fade.prev = fade.cur; fade.cur = want; fade.t = 0;
-      if ((st.blink || 0) > 0.2 && (want === 'blink' || fade.prev === 'blink')) { fade.prev = null; fade.t = 1; } // blinks snap: no ghosting
+      if ((st.coverBlink > 0 || (st.blink || 0) > 0.2) && (want === 'blink' || fade.prev === 'blink')) { fade.prev = null; fade.t = 1; } // blinks snap: no ghosting
     }
     fade.t = Math.min(1, fade.t + Math.max(0, Math.min(0.1, st.t - (fade.last ?? st.t))) / 0.12); fade.last = st.t; // ~0.12s, frame-rate independent
     const one = (name, a) => {
@@ -99,7 +106,7 @@
     // open eyes are redrawn procedurally so they can look around
     const curOpen = OPEN_EYES.has(fade.cur), prevOpen = fade.prev ? OPEN_EYES.has(fade.prev) : curOpen;
     const eyesOpen = fade.t >= 1 || curOpen === prevOpen ? (curOpen ? 1 : 0) : (curOpen ? fade.t : 1 - fade.t);
-    if (eyesOpen > 0.35 && e.rig.eyes) drawEyes(ctx, e, o, st, Math.min(1, (eyesOpen - 0.35) / 0.5), Math.min(0.85, Math.max(Math.min(0.5, (st.blink || 0) / 0.55 * 0.5), (st.lid || 0) * 0.55 + Math.max(0, (st.lid || 0) - 0.6) * 1.1)));
+    if (eyesOpen > 0.35 && e.rig.eyes) drawEyes(ctx, e, o, st, Math.min(1, (eyesOpen - 0.35) / 0.5), Math.min(0.85, Math.max(Math.min(0.5, blink / 0.55 * 0.5), (st.lid || 0) * 0.55 + Math.max(0, (st.lid || 0) - 0.6) * 1.1)));
   }
 
   /* ---------------- procedural eyes (match the art: dark ring, big pupil, blue iris, two highlights) */
@@ -169,6 +176,10 @@
   }
 
   /* ---------------- body (tail behind, then body + face + eyes) */
+  function paintedPose(e, st) {
+    const pose = e.poses[st.coverPose];
+    return pose && ok(pose.img) ? pose : null;
+  }
   function drawBody(ctx, st, cat, R, base) {
     const e = load(cat, base);
     if (!e.ready || !ok(e.body)) return false;
@@ -184,8 +195,19 @@
       ctx.drawImage(e.tail, o.x + x0 * K, o.y + y0 * K, (x1 - x0) * K, (y1 - y0) * K);
       ctx.restore();
     }
-    ctx.drawImage(e.body, o.x, o.y, 1024 * K, 1024 * K);
-    drawFace(ctx, e, o, st);
+    const pose = paintedPose(e, st);
+    if (pose) {
+      // The body includes the neutral head. Start under the painted chest so only one silhouette is drawn.
+      const top = e.rig.poseBodyFrom, sy = top * e.body.naturalHeight / e.rig.size;
+      ctx.drawImage(e.body, 0, sy, e.body.naturalWidth, e.body.naturalHeight - sy,
+        o.x, o.y + top * K, e.rig.size * K, (e.rig.size - top) * K);
+      const [x0, y0, x1, y1] = pose.box;
+      ctx.drawImage(pose.img, o.x + x0 * K, o.y + y0 * K, (x1 - x0) * K, (y1 - y0) * K);
+      fade.cur = 'blink'; fade.prev = null; fade.t = 1; fade.last = st.t;
+    } else {
+      ctx.drawImage(e.body, o.x, o.y, 1024 * K, 1024 * K);
+      drawFace(ctx, e, o, st, pickFace(st, (name) => !!e.faces[name]));
+    }
     ctx.restore();
     return true;
   }
@@ -286,7 +308,7 @@
       ctx.restore();
     }
   }
-  function drawLeg(ctx, e, X, side, paw) {
+  function drawLeg(ctx, e, X, side, paw, st) {
     const L = e.rig.legs[side];
     const im = side === 'l' ? e.legL : e.legR;
     if (!ok(im)) return;
@@ -301,15 +323,21 @@
     let dx = paw.x - Sh.x, dy = paw.y - paw.z - Sh.y;
     let d = Math.hypot(dx, dy);
     if (d < 1) { dx = 0; dy = 1; d = 1; }
-    const len = Math.max(legLen * 0.58, Math.min(legLen * 1.36, d)); // foreshorten / stretch a little
-    const aim = Math.atan2(dy, dx) - Math.PI / 2;            // 0 = straight down
-    const lift = Math.max(0, Math.min(1, (paw.z || 0) / 14));
-    const pr = paw.press || 0;
+    let len = Math.max(legLen * 0.58, Math.min(legLen * 1.36, d));
+    let aim = Math.atan2(dy, dx) - Math.PI / 2;              // 0 = straight down
+    const tuck = st.coverLift || 0;
+    if (tuck) { // lift briefly towards the chest, with the toes hanging loosely below the wrist
+      Sh.y -= 21 * tuck;
+      aim = S.lerp(aim, side === 'l' ? 0.28 : -0.28, tuck);
+      len = S.lerp(len, legLen * 0.53, tuck);
+    }
+    const lift = Math.max(tuck, Math.max(0, Math.min(1, (paw.z || 0) / 14)));
+    const pr = (paw.press || 0) * (1 - tuck);
     // The paw keeps its own angle (a bent wrist points it more straight down), so hang it from the target
     // backwards: the wrist sits one paw-length above the target along the paw, and the forearm reaches
     // the wrist. With a straight wrist this is exactly the old single-line arm.
-    const angP = aim * (1 - Math.max(0, Math.min(0.8, paw.wrist || 0)));
-    const T = { x: Sh.x + dx / d * len, y: Sh.y + dy / d * len };
+    const angP = aim * (1 - Math.max(0, Math.min(0.8, paw.wrist || 0)) * (1 - tuck));
+    const T = { x: Sh.x - Math.sin(aim) * len, y: Sh.y + Math.cos(aim) * len };
     const W = { x: T.x + Math.sin(angP) * pawLen, y: T.y - Math.cos(angP) * pawLen };
     const ang = Math.atan2(W.y - Sh.y, W.x - Sh.x) - Math.PI / 2;
     const k = Math.max(0.3, Math.hypot(W.x - Sh.x, W.y - Sh.y) / wrist); // length scale of the upper leg
@@ -322,7 +350,7 @@
     ctx.save(); ctx.translate(W.x, W.y); ctx.rotate(angP);
     ctx.scale(1 + lift * 0.015 + pr * 0.02, sc * tip * (1 - pr * 0.12)); // barely any widening: wider than the leg it would jut out at the wrist
     const kit = toeKit(e, side, im);
-    const COL = Math.abs(angP - ang) > 0.02 ? 22 : 0;          // source px of wrist fur drawn above the paw
+    const COL = Math.abs(Math.sin(angP - ang)) > 0.02 ? 22 : 0; // source px of wrist fur drawn above the paw
     const palmEnd = kit ? kit.top + 2 : y1;
     ctx.drawImage(im, 0, (L.pawTop - COL - y0) * sxp, im.naturalWidth, (palmEnd - L.pawTop + COL) * sxp, (x0 - cx) * K, -COL * K, (x1 - x0) * K, (palmEnd - L.pawTop + COL) * K);
     if (kit) drawToes(ctx, im, kit, paw, cx, L.pawTop, y1, K);
@@ -337,10 +365,10 @@
   }
   function drawLegs(ctx, st, cat, R, base) {
     const e = load(cat, base);
-    if (!e.ready) return;
+    if (!e.ready || paintedPose(e, st)) return;
     const X = bodyXform(st, R, e);
-    drawLeg(ctx, e, X, 'l', st.paws[0]);
-    drawLeg(ctx, e, X, 'r', st.paws[1]);
+    drawLeg(ctx, e, X, 'l', st.paws[0], st);
+    drawLeg(ctx, e, X, 'r', st.paws[1], st);
   }
 
   /* ---------------- helpers for the app */

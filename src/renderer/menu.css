@@ -542,6 +542,8 @@ h1 {
   white-space: normal;
 }
 
+#auto-privacy-hint { display: block; white-space: normal; }
+
 .switch-row input {
   position: relative;
   grid-row: 1 / 3;

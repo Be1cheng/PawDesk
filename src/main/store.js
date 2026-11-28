@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   kbTheme: 'latte',
   showKeycaps: true,
   privacy: false,
+  autoPrivacy: true,
   paused: false,
   showMouse: true,
   popMode: false,

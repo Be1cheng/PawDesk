@@ -3,12 +3,14 @@
 Source art (1024x1024 RGBA, transparent background) lives in art/<cat>/:
   base.png    - the full cat, front paws resting at the bottom
   nolegs.png  - same image with the front legs painted out (body layer)
+  cover.png / cover_mid.png - painted upper-body poses
   <face>.png  - edits of base.png with a different expression (blink, happy, sleep, hiss, shock)
 
 Output, in assets/cats/<cat>/:
   body.png            - nolegs, aligned to base
   leg_l.png/leg_r.png - the front legs cut out of base.png (feathered top edge)
   face_<name>.png     - just the head region of each expression, feathered, aligned to base
+  pose_<name>.webp    - head, raised paws and chest in a single layer
   rig.json            - anchor points (in the 1024 source space) used by the renderer
 
 Usage: python scripts/build_sprites.py <cat>   (reads art/<cat>/rig_src.json for the hand-tuned regions)
@@ -204,6 +206,25 @@ def main(cat):
         s = OUT_SIZE / base.width
         cut.resize((round(cut.width * s), round(cut.height * s)), Image.LANCZOS).save(out / f'face_{face}.webp', 'WEBP', quality=90, method=6)
         rig['faces'].append({'name': face, 'box': [x0, y0, x1, y1]})
+    if 'poses' in cfg:
+        poses = cfg['poses']
+        w, h = base.size
+        # Trace the clear gap beside the right elbow separately: feathering here would pick up tail fur.
+        silhouette = Image.new('L', base.size, 0)
+        ImageDraw.Draw(silhouette).polygon([(0, 0), (w, 0), *map(tuple, poses['tailEdge']), (poses['tailEdge'][-1][0], h), (0, h)], fill=255)
+        chest = feather_mask(base.size, {'type': 'poly', 'points': [(0, 0), (w, 0), *reversed(poses['chestEdge'])]}, poses['feather'])
+        rig['tailEdge'] = poses['tailEdge']
+        rig['poseBodyFrom'] = poses['bodyFrom']
+        rig['poses'] = []
+        for name, filename in poses['images'].items():
+            img, off = align(load(src / filename), base)
+            cut = apply_mask(apply_mask(img, silhouette), chest)
+            box = cut.getbbox()
+            cut = cut.crop(box)
+            s = OUT_SIZE / base.width
+            cut.resize((round(cut.width * s), round(cut.height * s)), Image.LANCZOS).save(out / f'pose_{name}.webp', 'WEBP', quality=90, method=6)
+            rig['poses'].append({'name': name, 'box': list(box)})
+            print('pose', name, 'offset', off, 'box', box)
     (out / 'rig.json').write_text(json.dumps(rig, indent=1), encoding='utf8')
     # bundle every cat's rig into one script (file:// pages can't fetch JSON)
     rigs = {}

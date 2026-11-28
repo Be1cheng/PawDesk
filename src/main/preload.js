@@ -1,7 +1,7 @@
 /* PawDesk - preload bridge (only a small whitelist of channels is exposed) */
 const { contextBridge, ipcRenderer } = require('electron');
 
-const ON = ['cursor', 'input', 'settings', 'act', 'held', 'feed', 'visible', 'modifier', 'hook-active', 'pointer-held', 'popup-open', 'menu-open', 'tray-open', 'update', 'menu-update'];
+const ON = ['cursor', 'input', 'private-input', 'settings', 'act', 'held', 'feed', 'visible', 'modifier', 'hook-active', 'pointer-held', 'popup-open', 'menu-open', 'tray-open', 'update', 'menu-update'];
 const SEND = ['set-ignore', 'pointer-released', 'drag-start', 'scale-step', 'context-menu', 'menu-ready', 'menu-setting', 'menu-action', 'tray-ready', 'tray-action', 'menu-update', 'update-apply'];
 const INVOKE = ['drag-end', 'get-stats', 'get-settings'];
 

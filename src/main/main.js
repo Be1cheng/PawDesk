@@ -8,6 +8,7 @@ const { existsSync, realpathSync, statSync } = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const { createInputBackend } = require('./input-backend');
+const { createInputPrivacy } = require('./input-privacy');
 const { inputNow, systemDll } = require('./rawinput-control');
 const { keyNames, LEFT_CTRL, RIGHT_CTRL } = require('./input-keys');
 const { JsonStore, Stats, DEFAULT_SETTINGS, MIN_SCALE, MAX_SCALE, normalizeSettings, normalizeOpacity, normalizePeekStyle } = require('./store');
@@ -22,7 +23,7 @@ const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
-  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'checkUpdates',
+  'reminders', 'alwaysOnTop', 'privacy', 'autoPrivacy', 'paused', 'checkUpdates',
 ];
 const DEV = !app.isPackaged && process.argv.includes('--dev');
 const FADE_TEST = !app.isPackaged && process.env.PAWDESK_FADE_TEST === '1';
@@ -73,6 +74,7 @@ let appIcon;
 let settings;
 let stats;
 let inputBackend = null;
+let privacyReady = false;
 let hookFailed = false;
 let hookHintShown = false;
 let inputElevated = false;
@@ -107,6 +109,10 @@ let updatingNow = false; // quitting to install an update
 
 const S = () => I18N.t(settings.get('lang'));
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+const inputPrivacy = createInputPrivacy(on => {
+  if (on) clearCtrl(); // release a previously published modifier before masking
+  if (privacyReady) send('private-input', { on });
+}, !app.isPackaged && process.env.PAWDESK_PRIVACY_LOG === '1' ? reason => console.log('[privacy]', reason) : null);
 
 /* ---------------------------------------------------------------- window */
 
@@ -194,9 +200,12 @@ function createWindow() {
   if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   setIgnore(true);
+  win.webContents.on('did-start-loading', () => { privacyReady = false; });
   loadPage(win, 'index.html');
   win.webContents.on('did-finish-load', () => {
+    privacyReady = true;
     pushSettings();
+    if (inputPrivacy.on) send('private-input', { on: true });
     send('hook-active', hookRunning);
     syncPopup();
     syncGiftPosition(true);
@@ -498,12 +507,14 @@ function trackButton(button, down) {
 
 function stopHook() {
   const stopped = inputBackend?.setWanted(false);
+  inputPrivacy.reset();
   clearCtrl();
   clearMouseButtons();
   return stopped;
 }
 
 function resetInput() {
+  inputPrivacy.reset();
   if (drag) endDrag();
   clearCtrl();
   clearMouseButtons();
@@ -563,14 +574,12 @@ function trackCtrl(e, down) {
   if (ctrl !== !!ctrlKeys.size && settings.get('hoverFade') === 'peek') send('modifier', { ctrl: !!ctrlKeys.size });
 }
 
-function inputKeyName(keycode) {
-  return settings.get('privacy') ? 'Hidden' : (keyNames[keycode] || 'Unknown');
-}
-
 let lastWheel = -Infinity;
 const inputHandlers = {
   kd(e) {
-    trackCtrl(e, true);
+    const name = keyNames[e.keycode] || 'Unknown';
+    const hidden = inputPrivacy.key(e.keycode, name, true, held.has(e.keycode));
+    if (!hidden) trackCtrl(e, true);
     const now = Date.now();
     // Filter auto-repeat and let a key recover if its key-up was lost.
     const prev = held.get(e.keycode);
@@ -580,14 +589,17 @@ const inputHandlers = {
     const kpm = stats.key(now);
     if (now - lastKeyAt > 5 * 60 * 1000) typingSince = now;
     lastKeyAt = now;
-    send('input', { t: 'kd', name: inputKeyName(e.keycode), kpm });
+    send('input', { t: 'kd', name: hidden ? 'Hidden' : name, kpm });
   },
   ku(e) {
-    trackCtrl(e, false);
+    const name = keyNames[e.keycode] || 'Unknown';
+    const hidden = inputPrivacy.key(e.keycode, name, false, held.has(e.keycode));
+    if (!hidden) trackCtrl(e, false);
     held.delete(e.keycode);
-    send('input', { t: 'ku', name: inputKeyName(e.keycode) });
+    send('input', { t: 'ku', name: hidden ? 'Hidden' : name });
   },
   md(e) {
+    inputPrivacy.invalidate();
     const tracked = trackButton(e.button, true);
     reconcileCtrl(e);
     if (!tracked) return;
@@ -719,6 +731,7 @@ function setHoverFade(mode) {
 
 function toggleSetting(key) {
   settings.set(key, !settings.get(key));
+  if (key === 'autoPrivacy' || key === 'privacy') inputPrivacy.configure(settings.get('autoPrivacy'), settings.get('privacy'));
   if (key === 'alwaysOnTop' && win) win.setAlwaysOnTop(settings.get(key), 'screen-saver');
   if (key === 'lockThrough') {
     ignoring = null; setIgnore(true);
@@ -1252,6 +1265,7 @@ app.whenReady().then(() => {
   settings = new JsonStore(file, defaults);
   const raw = settings.data;
   settings.data = normalizeSettings(raw, defaults);
+  inputPrivacy.configure(settings.get('autoPrivacy'), settings.get('privacy'));
   if (JSON.stringify(settings.data) !== JSON.stringify(raw)) settings.save();
   stats = new Stats(path.join(dir, 'stats.json'));
   const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
@@ -1290,7 +1304,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', (e) => e.preventDefault());
 
-app.on('before-quit', () => { quitting = quitStarted = true; stopHook(); });
+app.on('before-quit', () => { quitting = quitStarted = true; stopHook(); inputPrivacy.close(); });
 
 app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
