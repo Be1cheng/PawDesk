@@ -242,8 +242,8 @@
       }
     }
 
-    draw(ctx, st, R) {
-      this.drawProp(ctx, st);
+    draw(ctx, st, R, showProp = true) {
+      if (showProp) this.drawProp(ctx, st);
       this.drawParts(ctx, st, R);
       this.drawCaps(ctx);
     }
@@ -310,7 +310,8 @@
           ctx.moveTo(mx + rx, my);
           ctx.ellipse(mx, my, rx, ry, 0, 0, Math.PI * 2);
           ctx.clip();
-        } ctx.globalAlpha = a; ctx.translate(x, y); ctx.rotate(p.rot);
+        }
+        ctx.globalAlpha *= a; ctx.translate(x, y); ctx.rotate(p.rot);
         ctx.lineJoin = 'round'; ctx.lineCap = 'round';
         const sc = age < 0.12 ? 0.4 + age * 5 : 1;
         ctx.scale(sc, sc);
@@ -384,7 +385,7 @@
           case 'fish': drawTreat(ctx, p.size, p.tailWag); break;
           case 'ring': { // click ripple
             const r = p.size * (1 + age * 6);
-            ctx.globalAlpha = a * 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
+            ctx.globalAlpha *= 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
             ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
             break;
           }

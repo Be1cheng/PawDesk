@@ -13,13 +13,16 @@
     ['clicks', 'statClicks', document.getElementById('today-clicks')],
   ];
   const scale = document.getElementById('scale');
-  const scaleValue = document.getElementById('scale-value');
+  const opacity = document.getElementById('opacity');
   const volume = document.getElementById('volume');
   const volumeRow = volume.closest('.range-row');
   const soundMeow = document.querySelector('[data-setting="soundMeow"]');
   const soundKeys = document.querySelector('[data-setting="soundKeys"]');
-  const steps = document.querySelectorAll('[data-step]');
+  const steps = new Map([scale, opacity].map((input) => [input, input.closest('.stepper').querySelectorAll('[data-step]')]));
   const switches = document.querySelectorAll('[data-setting]');
+  const fadeOptions = document.querySelectorAll('[data-hover-fade]');
+  const peekStyleRow = document.getElementById('peek-style-row');
+  const peekStyles = document.querySelectorAll('[data-peek-style]');
   const languages = document.querySelectorAll('[data-lang]');
   const labels = document.querySelectorAll('[data-i18n]');
   const accessibleLabels = document.querySelectorAll('[data-i18n-label]');
@@ -33,6 +36,7 @@
   let today;
   let refreshId = 0;
   let rangeFrame = null;
+  let editingOpacity = false;
   const pendingRanges = new Map();
 
   const set = (key, value, preview = false) => paw.send('menu-setting', { key, value, preview });
@@ -82,6 +86,7 @@
     }
     selectTheme(theme);
     renderRange(scale);
+    renderRange(opacity);
     renderRange(volume);
     renderUpdate();
   }
@@ -93,7 +98,9 @@
     const percent = (value / 100).toLocaleString(document.documentElement.lang, { style: 'percent' });
     document.getElementById(input.id + '-value').value = percent;
     input.setAttribute('aria-valuetext', percent);
-    if (input === scale) for (const b of steps) b.disabled = b.dataset.step < 0 ? value <= Number(scale.min) : value >= Number(scale.max);
+    for (const button of steps.get(input) || []) {
+      button.disabled = button.dataset.step < 0 ? value <= Number(input.min) : value >= Number(input.max);
+    }
   }
 
   function flushRanges() {
@@ -103,33 +110,52 @@
     pendingRanges.clear();
   }
 
-  for (const input of [scale, volume]) {
+  function clearOpacityEdit() {
+    editingOpacity = false;
+    pendingRanges.delete(opacity.id);
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearOpacityEdit(); });
+
+  for (const input of [scale, opacity, volume]) {
     input.addEventListener('input', () => {
+      if (input === opacity) {
+        if (document.hidden) return;
+        editingOpacity = true;
+      }
       renderRange(input);
       pendingRanges.set(input.id, input.valueAsNumber / 100);
       if (rangeFrame === null) rangeFrame = requestAnimationFrame(flushRanges);
     });
     input.addEventListener('change', () => {
+      if (input === opacity) {
+        const commit = editingOpacity && !document.hidden;
+        clearOpacityEdit();
+        if (!commit) return;
+      }
       pendingRanges.delete(input.id);
       set(input.id, input.valueAsNumber / 100);
     });
   }
-  function setScale(value) {
-    scale.value = value;
-    renderRange(scale);
-    pendingRanges.delete('scale');
-    set('scale', value / 100);
+  function setRange(input, value) {
+    if (input === opacity) clearOpacityEdit();
+    input.value = value;
+    renderRange(input);
+    pendingRanges.delete(input.id);
+    set(input.id, input.valueAsNumber / 100);
   }
 
-  scaleValue.addEventListener('dblclick', () => setScale(100));
-
-  // precise size: each tap moves to the next multiple of 5% (40%..300%)
-  for (const button of steps) {
-    button.addEventListener('click', () => {
-      const step = Number(button.dataset.step), v = scale.valueAsNumber;
-      const next = Math.min(Number(scale.max), Math.max(Number(scale.min), step > 0 ? Math.floor(v / 5) * 5 + 5 : Math.ceil(v / 5) * 5 - 5));
-      if (next !== v) setScale(next);
-    });
+  for (const [input, buttons] of steps) {
+    document.getElementById(input.id + '-value').addEventListener('dblclick', () => setRange(input, 100));
+    // Move to the next multiple of 5%, including after resizing with the wheel.
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        const step = Number(button.dataset.step), v = input.valueAsNumber;
+        const multiple = step > 0 ? Math.floor(v / 5) : Math.ceil(v / 5);
+        const next = Math.min(Number(input.max), Math.max(Number(input.min), multiple * 5 + step));
+        if (next !== v) setRange(input, next);
+      });
+    }
   }
   // A hidden panel may stop receiving animation frames before its last preview is sent.
   window.addEventListener('blur', flushRanges);
@@ -160,6 +186,23 @@
   for (const input of switches) input.addEventListener('change', () => {
     if (input === soundMeow || input === soundKeys) renderVolumeState();
     set(input.dataset.setting, input.checked);
+  });
+  function selectHoverFade(mode) {
+    peekStyleRow.hidden = mode === 'off';
+    for (const button of fadeOptions) button.setAttribute('aria-pressed', button.dataset.hoverFade === mode);
+  }
+  for (const button of fadeOptions) button.addEventListener('click', () => {
+    const mode = button.dataset.hoverFade;
+    selectHoverFade(mode);
+    set('hoverFade', mode);
+  });
+  function selectPeekStyle(style) {
+    for (const button of peekStyles) button.setAttribute('aria-pressed', button.dataset.peekStyle === style);
+  }
+  for (const button of peekStyles) button.addEventListener('click', () => {
+    const style = button.dataset.peekStyle;
+    selectPeekStyle(style);
+    set('peekStyle', style);
   });
   for (const button of languages) button.addEventListener('click', () => {
     lang = button.dataset.lang;
@@ -206,6 +249,7 @@
   paw.on('menu-update', (u) => { updateEpoch++; update = u; renderUpdate(); });
 
   async function refresh() {
+    clearOpacityEdit();
     const id = ++refreshId;
     const epoch = updateEpoch;
     const [settings, stats] = await Promise.all([paw.invoke('get-settings'), paw.invoke('get-stats')]);
@@ -214,9 +258,12 @@
     theme = settings.kbTheme;
     today = stats.today;
     scale.value = Math.round(settings.scale * 100);
+    opacity.value = Math.round(settings.opacity * 100);
     volume.value = Math.round(settings.volume * 100);
     if (epoch === updateEpoch) update = settings.update || null;
     localize();
+    selectHoverFade(settings.hoverFade);
+    selectPeekStyle(settings.peekStyle);
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
     renderVolumeState();
     card.classList.remove('is-opening');

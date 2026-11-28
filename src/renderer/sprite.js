@@ -46,8 +46,11 @@
     const pivot = { x: R.bx, y: o.y + 960 * K };                    // the seat
     const lean = (st.lean || 0) + (st.sway || 0);
     const dx = (st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5;
-    const dy = (st.bob || 0) * 0.9 + (st.crouch || 0) * 7 + (st.reach || 0) * 9; // leans in for the front row
-    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05, sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07;
+    const peek = st.peek || 0;
+    const dy = (st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9;
+    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05;
+    // The ears are part of the body art. Compress from the seat so the tips settle more than the eyes.
+    const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014;
     const c = Math.cos(lean), s = Math.sin(lean);
     return {
       o, K, pivot, lean, dx, dy, sx, sy,

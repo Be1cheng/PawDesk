@@ -10,6 +10,8 @@
   const KB_DEPTH = 9;
   const MOUSE = { x: 104, y: 348 }; // right under the cat's right paw: it can rest there naturally
   const CX = 216; // the cat sits between the mouse and the keyboard, a little toward the keyboard
+  const DESK = { x: 222, y: 390, rx: 175, ry: 8 };
+  const BODY = { rx: 72, ry: 58, drop: 40 };
 
   /* ---------------- helpers */
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -58,14 +60,16 @@
     const bx = CX;
     const SP = root.PawSprite;
     const h = SP && SP.headCenter(cat, { bx, jy }) || { x: CX - 12, y: 126 + jy, rx: 84, ry: 72 };
-    return { jy, bx, breathe, hx: h.x + (st.headShake || 0), hy: h.y + (st.headDrop || 0) * 0.6 + 8, hrx: Math.min(h.rx, 82), hry: Math.min(h.ry, 66) };
+    return { jy, bx, breathe, hx: h.x + (st.headShake || 0), hy: h.y + (st.headDrop || 0) * 0.6 + 8,
+      hrx: Math.min(h.rx, 82), hry: Math.min(h.ry, 66), headRx: h.rx, headRy: h.ry };
   }
 
   /* ---------------- soft contact shadow under the keyboard */
   function drawShadow(ctx) {
-    const g = ctx.createRadialGradient(222, 388, 6, 222, 388, 175);
+    const { x, y, rx, ry } = DESK;
+    const g = ctx.createRadialGradient(x, y - 2, 6, x, y - 2, rx);
     g.addColorStop(0, 'rgba(40,28,20,0.22)'); g.addColorStop(1, 'rgba(40,28,20,0)');
-    ctx.fillStyle = g; ell(ctx, 222, 390, 175, 8); ctx.fill();
+    ctx.fillStyle = g; ell(ctx, x, y, rx, ry); ctx.fill();
   }
 
   /* ---------------- keyboard: molded case, dished caps and switch lighting */
@@ -414,7 +418,7 @@
     return { th, m, x, y, board: board.canvas, caps: caps.canvas, well, wellTop, wellBottom, light, halo: switchLight(th.glow), outerGlow, keys, active: [] };
   }
 
-  function drawKeyboardLight(ctx, st, cache) {
+  function drawKeyboardLight(ctx, st, cache, transform) {
     const { th, well, light, halo, outerGlow, active } = cache;
     if (th.effect === 'none' && !active.length) return;
     const alpha = ctx.globalAlpha;
@@ -423,8 +427,8 @@
     if (outerGlow) {
       ctx.resetTransform();
       ctx.globalAlpha = alpha * (th.effect === 'rgb' ? 0.47 : 0.025 + 0.35 * pulse);
-      ctx.drawImage(outerGlow.canvas, outerGlow.x, outerGlow.y);
-      ctx.setTransform(cache.m);
+      ctx.drawImage(outerGlow.canvas, outerGlow.x + transform.e, outerGlow.y + transform.f);
+      ctx.setTransform(transform);
     }
     ctx.clip(well);
     if (th.effect === 'breathe') {
@@ -454,15 +458,11 @@
     ctx.restore();
   }
 
-  function sameTransform(a, b) {
-    return a.a === b.a && a.b === b.b && a.c === b.c && a.d === b.d && a.e === b.e && a.f === b.f;
-  }
-
   let kbCache;
   function drawKeyboard(ctx, st, th) {
     const m = ctx.getTransform();
-    if (!kbCache || kbCache.th !== th || !sameTransform(kbCache.m, m)) {
-      kbCache = cacheKeyboard(th, m);
+    if (!kbCache || kbCache.th !== th || kbCache.m.a !== m.a || kbCache.m.d !== m.d) {
+      kbCache = cacheKeyboard(th, new DOMMatrix([m.a, 0, 0, m.d, 0, 0]));
     }
     const { board, caps, x, y, keys, active } = kbCache;
     active.length = 0;
@@ -472,9 +472,9 @@
 
     ctx.save();
     ctx.resetTransform();
-    ctx.drawImage(board, x, y);
+    ctx.drawImage(board, x + m.e, y + m.f);
     ctx.setTransform(m);
-    drawKeyboardLight(ctx, st, kbCache);
+    drawKeyboardLight(ctx, st, kbCache, m);
 
     // Exclude active slots when blitting the resting caps to keep the well exposed around pressed keys.
     ctx.save();
@@ -493,7 +493,7 @@
       ctx.clip('evenodd');
     }
     ctx.resetTransform();
-    ctx.drawImage(caps, x, y);
+    ctx.drawImage(caps, x + m.e, y + m.f);
     ctx.restore();
 
     for (const k of active) drawKey(ctx, k, st.keyHeat[k.name] || 0, st.keysDown[k.name]);
@@ -559,22 +559,84 @@
 
 
   /* ---------------- whole scene: shadow, mouse, cat body, keyboard, cat front legs */
-  function drawWorld(ctx, st, th, opts) {
-    const R = rig(st);
-    const SP = root.PawSprite;
+  function drawDeskBack(ctx, st, th, opts) {
     drawShadow(ctx);
     if (opts.showMouse) drawMouse(ctx, st, th, opts.base);
+  }
+
+  function drawCatBody(ctx, st, R, base) {
+    const SP = root.PawSprite;
     if (st.spin > 0) { // OIIA spin: the cat turns like a sticker on a spindle
       ctx.save(); const k = Math.cos(st.spinPhase);
       ctx.translate(R.bx, 0); ctx.scale(Math.abs(k) < 0.06 ? 0.06 * Math.sign(k || 1) : k, 1); ctx.translate(-R.bx, 0);
-      SP.drawBody(ctx, st, cat, R, opts.base); SP.drawLegs(ctx, st, cat, R, opts.base);
+      SP.drawBody(ctx, st, cat, R, base); SP.drawLegs(ctx, st, cat, R, base);
       ctx.restore();
-      drawKeyboard(ctx, st, th);
-      return R;
+    } else {
+      SP.drawBody(ctx, st, cat, R, base);
     }
-    SP.drawBody(ctx, st, cat, R, opts.base);
+  }
+
+  function drawFrontLegs(ctx, st, R, base) {
+    if (!(st.spin > 0)) root.PawSprite.drawLegs(ctx, st, cat, R, base);
+  }
+
+  function drawWorld(ctx, st, th, opts) {
+    const R = rig(st);
+    drawDeskBack(ctx, st, th, opts);
+    drawCatBody(ctx, st, R, opts.base);
     drawKeyboard(ctx, st, th);
-    SP.drawLegs(ctx, st, cat, R, opts.base);
+    drawFrontLegs(ctx, st, R, opts.base);
+    return R;
+  }
+
+  let deskLayer;
+  function drawFadedWorld(ctx, st, th, opts, fx, deskAlpha, showProp) {
+    const R = rig(st);
+    const { width, height } = ctx.canvas;
+    deskLayer ??= document.createElement('canvas').getContext('2d');
+    if (deskLayer.canvas.width !== width) deskLayer.canvas.width = width;
+    if (deskLayer.canvas.height !== height) deskLayer.canvas.height = height;
+
+    const m = ctx.getTransform();
+    deskLayer.resetTransform();
+    deskLayer.clearRect(0, 0, width, height);
+    deskLayer.setTransform(m);
+    drawDeskBack(deskLayer, st, th, opts);
+
+    // The keyboard covers the body, and the flying caps can cover the paws and effects.
+    // Blend the scene with and without the desk as complete layers to preserve that order
+    // and give all overlapping desk pixels a single opacity.
+    drawCatBody(ctx, st, R, opts.base);
+    deskLayer.resetTransform();
+    deskLayer.drawImage(ctx.canvas, 0, 0);
+    deskLayer.setTransform(m);
+    drawKeyboard(deskLayer, st, th);
+
+    const hasCaps = fx.caps.length > 0;
+    if (hasCaps) {
+      drawFrontLegs(ctx, st, R, opts.base);
+      drawFrontLegs(deskLayer, st, R, opts.base);
+      if (showProp) fx.drawProp(ctx, st);
+      fx.drawParts(ctx, st, R);
+      fx.draw(deskLayer, st, R, showProp);
+    }
+
+    ctx.save();
+    ctx.resetTransform();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.globalAlpha = 1 - deskAlpha;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = deskAlpha;
+    ctx.drawImage(deskLayer.canvas, 0, 0);
+    ctx.restore();
+
+    // These layers are on top of both variants when no keycaps are flying. Draw them once.
+    if (!hasCaps) {
+      drawFrontLegs(ctx, st, R, opts.base);
+      fx.draw(ctx, st, R, showProp);
+    }
     return R;
   }
 
@@ -588,9 +650,21 @@
       const xl = lerp(KQ.tl.x, KQ.bl.x, v) - 4, xr = lerp(KQ.tr.x, KQ.br.x, v) + 4;
       if (x >= xl && x <= xr) return 'keyboard';
     }
-    if (inEll(R.bx, R.hy + R.hry + 40, 72, 58)) return 'body';
+    if (inEll(R.bx, R.hy + R.hry + BODY.drop, BODY.rx, BODY.ry)) return 'body';
     if (st.showMouse && inEll(MOUSE.x, MOUSE.y + 2, 40, 26)) return 'mouse';
     return null;
+  }
+  function nearPet(st, x, y, margin) {
+    if (x < -margin || x > W + margin || y < -margin || y > H + margin) return false;
+    if (x >= KB_BOUNDS.left - margin && x <= KB_BOUNDS.right + margin &&
+        y >= KB_BOUNDS.top - margin && y <= KB_BOUNDS.bottom + margin) return true;
+    if (Math.abs(x - DESK.x) <= DESK.rx + margin && Math.abs(y - DESK.y) <= DESK.ry + margin) return true;
+    if (st.showMouse && root.PawProps?.nearPad(MOUSE, x, y, margin)) return true;
+    const R = rig(st);
+    // the head box reaches up over the ears
+    return (Math.abs(x - R.hx) <= R.headRx + margin && y >= R.hy - 8 - R.headRy * 1.4 - margin && y <= R.hy - 8 + R.headRy + margin) ||
+      (Math.abs(x - R.bx) <= Math.max(BODY.rx, R.headRx) + margin &&
+        Math.abs(y - (R.hy + R.hry + BODY.drop)) <= BODY.ry + margin);
   }
   function keyAt(x, y) {
     const v = clamp((y - KQ.tl.y) / (KQ.bl.y - KQ.tl.y), 0, 1);
@@ -600,5 +674,5 @@
     return KB.LIST.find((k) => ku >= k.u0 && ku <= k.u1 && kv >= k.v0 && kv <= k.v1) || null;
   }
 
-  root.PawScene = { W, H, CX, KQ, MOUSE, kbPoint, keyPoint, mousePos, rig, setCat, drawWorld, hitTest, keyAt, heart, star, ell, clamp, lerp };
+  root.PawScene = { W, H, CX, KQ, MOUSE, kbPoint, keyPoint, mousePos, rig, setCat, drawWorld, drawFadedWorld, hitTest, nearPet, keyAt, heart, star, ell, clamp, lerp };
 })(typeof window !== 'undefined' ? window : globalThis);

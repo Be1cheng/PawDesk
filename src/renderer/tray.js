@@ -28,6 +28,7 @@
     if (hasUpdate) document.getElementById('update-label').textContent = u.status === 'ready' ? s.trayUpdateReady(u.version) : s.trayUpdateAvailable(u.version);
     document.querySelector('[data-action="pause"]').setAttribute('aria-checked', state.paused);
     document.querySelector('[data-action="lock"]').setAttribute('aria-checked', state.lockThrough);
+    document.querySelector('[data-action="fade"]').setAttribute('aria-checked', state.hoverFade);
   }
 
   for (const button of document.querySelectorAll('[data-action]')) {

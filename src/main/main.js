@@ -6,7 +6,7 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeImage, dialog, shell, powerMonitor } = require('electron');
 const { existsSync } = require('fs');
 const path = require('path');
-const { JsonStore, Stats, DEFAULT_SETTINGS } = require('./store');
+const { JsonStore, Stats, DEFAULT_SETTINGS, normalizeOpacity, normalizePeekStyle } = require('./store');
 const { createUpdater, newer } = require('./updater');
 const I18N = require('../shared/i18n');
 
@@ -16,7 +16,7 @@ const BASE_H = 396;
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 3;
 const MENU_W = 276;
-const MENU_H = 664;
+const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
@@ -24,6 +24,7 @@ const MENU_TOGGLES = [
 ];
 const SKINS = ['siamese']; // more cats live in extras/ until they're ready
 const DEV = process.argv.includes('--dev');
+const FADE_TEST = !app.isPackaged && process.env.PAWDESK_FADE_TEST === '1';
 
 for (const name of ['disable-background-networking', 'disable-component-update', 'disable-http-cache']) {
   app.commandLine.appendSwitch(name);
@@ -34,6 +35,8 @@ disabledFeatures.push('CalculateNativeWinOcclusion', 'MediaRouter', 'Optimizatio
 app.commandLine.appendSwitch('disable-features', [...new Set(disabledFeatures)].join(','));
 Menu.setApplicationMenu(null);
 
+// developer aid: PAWDESK_PROFILE=<dir> runs from source with its own settings, next to an installed copy
+if (!app.isPackaged && process.env.PAWDESK_PROFILE) app.setPath('userData', process.env.PAWDESK_PROFILE);
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
@@ -63,7 +66,11 @@ let cursorTimer = null;
 let lastCursor = null;
 let lastScreenCursor = null;
 let lastCursorMove = 0;
+let fadeTestStart = null;
+let opacityPreview = null;
 const held = new Map(); // keycode -> time of the last keydown (repeat filter; a lost key-up heals itself)
+const ctrlKeys = new Set();
+const mouseButtons = new Set();
 const powerBlocks = new Set(); // resume can arrive while the screen is still locked
 
 // reminder bookkeeping
@@ -163,12 +170,15 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     pushSettings();
+    send('hook-active', hookRunning);
+    syncPopup();
     syncGiftPosition(true);
     if (settings.get('visible') !== false) { win.showInactive(); startCursorPoll(); setTimeout(greet, 1200); }
     else send('visible', false); // started hidden (tray only): the renderer idles
   });
   win.on('closed', () => { stopCursorPoll(); win = null; winBounds = null; });
-  win.on('hide', () => { stopCursorPoll(); closeMenu(); });
+  win.on('hide', () => { clearCtrl(); stopCursorPoll(); closeMenu(); });
+  win.on('show', clearCtrl);
   if (process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 
   // developer aid: PAWDESK_DEMO=1 plays a scripted sequence of synthetic events (for visual testing)
@@ -214,9 +224,9 @@ function createWindow() {
   }
 }
 
-function setIgnore(ignore) {
+function setIgnore(ignore, propActive = false) {
   if (!win) return;
-  const lock = settings.get('lockThrough');
+  const lock = settings.get('lockThrough') && !propActive;
   const v = lock ? true : drag ? false : ignore; // never go click-through in the middle of a drag
   if (v === ignoring) return;
   ignoring = v;
@@ -254,6 +264,7 @@ function savePos() {
 function toggleVisible(force) {
   if (!win) return;
   const v = typeof force === 'boolean' ? force : !win.isVisible();
+  clearCtrl();
   if (drag) { const moved = drag.moved; drag = null; if (moved) send('held', false); } // a drag can't survive a hide
   if (v) {
     win.showInactive();
@@ -285,6 +296,25 @@ function startCursorPoll() {
   pollCursor();
 }
 
+// Drive the usual cursor channel for frame captures, without moving the system pointer.
+function fadeTestCursor(now) {
+  if (fadeTestStart === -Infinity) return null;
+  if (fadeTestStart === null) {
+    fadeTestStart = now;
+    if (settings.get('hoverFade') === 'off') pushSettings({ hoverFade: 'fade' });
+  }
+  const elapsed = now - fadeTestStart;
+  if (elapsed >= 6600) {
+    fadeTestStart = -Infinity;
+    pushSettings({ hoverFade: settings.get('hoverFade') });
+    return null;
+  }
+  const enter = Math.min(1, Math.max(0, (elapsed - 2500) / 300));
+  const leave = Math.min(1, Math.max(0, (elapsed - 5300) / 300));
+  // The 300 ms approach ends at 2800 ms, leaving 2500 ms for chest-level captures.
+  return { x: -24 + (BASE_W / 2 + 30) * (enter - leave), y: BASE_H * 0.63 };
+}
+
 function pollCursor() {
   cursorTimer = null;
   if (!win?.isVisible() || powerBlocks.size) return;
@@ -295,13 +325,14 @@ function pollCursor() {
     lastCursorMove = now;
   }
   const b = winBounds, scale = b.width / BASE_W;
-  const x = (p.x - b.x) / scale, y = (p.y - b.y) / scale;
+  const fake = FADE_TEST && !drag && fadeTestCursor(now);
+  const x = fake ? fake.x : (p.x - b.x) / scale, y = fake ? fake.y : (p.y - b.y) / scale;
   if (drag) dragStep(p);
   if (x !== lastCursor?.x || y !== lastCursor?.y) {
     lastCursor = { x, y };
     send('cursor', lastCursor);
   }
-  cursorTimer = setTimeout(pollCursor, drag || now - lastCursorMove < 1000 ? 16 : 100);
+  cursorTimer = setTimeout(pollCursor, fake || drag || now - lastCursorMove < 1000 ? 16 : 100);
 }
 
 /* ---------------------------------------------------------------- drag */
@@ -349,9 +380,42 @@ function setAutoStart(openAtLogin) {
 }
 
 let hookRunning = false;
+function clearCtrl() {
+  if (!ctrlKeys.size) return;
+  ctrlKeys.clear();
+  send('modifier', { ctrl: false });
+}
+
+function reconcileCtrl(e) {
+  if (ctrlKeys.size && e.ctrlKey === false) clearCtrl();
+}
+
+function clearMouseButtons() {
+  if (!mouseButtons.size) return;
+  mouseButtons.clear();
+  send('pointer-held', false);
+}
+
+function trackButton(button, down) {
+  if (!Number.isInteger(button) || button < 1 || button > 5) return false;
+  const held = mouseButtons.size > 0;
+  if (down) mouseButtons.add(button);
+  else mouseButtons.delete(button);
+  if (held !== !!mouseButtons.size) send('pointer-held', !!mouseButtons.size);
+  return true;
+}
+
 function stopHook() {
-  if (!hookRunning) return;
-  try { hook.stop(); hookRunning = false; } catch (e) { console.error('[hook]', e.message); }
+  const wasRunning = hookRunning;
+  if (wasRunning) {
+    hookRunning = false; // queued events must be ignored even if the native stop throws
+    send('hook-active', false);
+  }
+  clearCtrl();
+  clearMouseButtons();
+  if (wasRunning) {
+    try { hook.stop(); } catch (e) { console.error('[hook]', e.message); }
+  }
 }
 
 function reportHookFailure(err) {
@@ -376,6 +440,8 @@ function syncHook() { // listen only while the pet is visible and not paused
     return;
   }
   try { hook.start(); hookRunning = true; } catch (e) { reportHookFailure(e); return; }
+  send('hook-active', true);
+  showPeekHint();
   if (hookFailed) { hookFailed = false; rebuildMenus(); }
 }
 
@@ -387,8 +453,21 @@ function startHook() {
 
     // The native hook can still deliver queued events after stopping.
     const acceptingInput = () => hookRunning && !powerBlocks.size;
+    function trackCtrl(e, down) {
+      const code = e.keycode;
+      if ((!down && e.ctrlKey === false) || (code !== UiohookKey.Ctrl && code !== UiohookKey.CtrlRight)) {
+        reconcileCtrl(e);
+        return;
+      }
+      const ctrl = ctrlKeys.size > 0;
+      if (down) {
+        if (!menuOpen && !trayAnchor && !trayWin?.isVisible()) ctrlKeys.add(code);
+      } else ctrlKeys.delete(code);
+      if (ctrl !== !!ctrlKeys.size) send('modifier', { ctrl: !!ctrlKeys.size });
+    }
     uIOhook.on('keydown', (e) => {
       if (!acceptingInput()) return;
+      trackCtrl(e, true);
       const now = Date.now();
       // auto-repeat arrives every ~30-50ms while a key is held: ignore it. If a key-up was ever lost
       // (hook hiccup, focus change, lock screen) the key works again after a short pause instead of never.
@@ -407,21 +486,30 @@ function startHook() {
     });
     uIOhook.on('keyup', (e) => {
       if (!acceptingInput()) return;
+      trackCtrl(e, false);
       held.delete(e.keycode);
       send('input', { t: 'ku', name: settings.get('privacy') ? 'Hidden' : (names[e.keycode] || 'Unknown') });
     });
     uIOhook.on('mousedown', (e) => {
       if (!acceptingInput()) return;
+      const tracked = trackButton(e.button, true);
+      reconcileCtrl(e);
+      if (!tracked) return;
       closePopupsOnClick(e);
       stats.click();
       send('input', { t: 'md', b: e.button });
     });
     uIOhook.on('mouseup', (e) => {
       if (drag && e.button === 1) endDrag();
+      if (!acceptingInput()) return;
+      reconcileCtrl(e);
+      trackButton(e.button, false);
     });
+    uIOhook.on('mousemove', (e) => { if (ctrlKeys.size && acceptingInput()) reconcileCtrl(e); });
     let lastWheel = -Infinity;
     uIOhook.on('wheel', (e) => {
       if (!acceptingInput()) return;
+      reconcileCtrl(e);
       const now = performance.now();
       if (now - lastWheel < 100) return;
       lastWheel = now;
@@ -484,7 +572,34 @@ function reminderTick() {
 
 /* ---------------------------------------------------------------- menus */
 
-function pushSettings() { send('settings', { ...settings.data }); }
+function pushSettings(data = { ...settings.data, opacity: opacityPreview ?? settings.get('opacity') }) {
+  send('settings', data);
+}
+
+function setOpacity(value, preview) {
+  if (!Number.isFinite(value)) return;
+  const opacity = normalizeOpacity(value);
+  const previous = opacityPreview ?? settings.get('opacity');
+  opacityPreview = preview ? opacity : null;
+  if (!preview && opacity !== settings.get('opacity')) settings.set('opacity', opacity);
+  if (opacity !== previous) pushSettings({ opacity });
+}
+
+function showPeekHint() {
+  if (settings.get('hoverFade') !== 'peek' || !hookRunning || settings.get('peekHintShown') || !tray || process.platform !== 'win32') return;
+  settings.set('peekHintShown', true);
+  showTrayBalloon(S().peekHint);
+}
+
+function setHoverFade(mode) {
+  if (mode !== 'off' && mode !== 'fade' && mode !== 'peek') return;
+  if (settings.get('hoverFade') === mode) return;
+  settings.set('hoverFade', mode);
+  if (mode !== 'off') settings.set('lastHoverFade', mode);
+  showPeekHint();
+  pushSettings({ hoverFade: mode });
+  rebuildMenus();
+}
 
 function toggleSetting(key) {
   settings.set(key, !settings.get(key));
@@ -663,12 +778,24 @@ function closePopupsOnClick(e) {
   if (trayWin?.isVisible() && outside(trayWin, trayOpenedAt)) closeTrayMenu();
 }
 
+function syncPopup() {
+  send('popup-open', menuOpen || !!trayWin?.isVisible());
+}
+
+function clearOpacityPreview() {
+  if (opacityPreview === null) return;
+  opacityPreview = null;
+  pushSettings({ opacity: settings.get('opacity') });
+}
+
 function closeMenu() {
   held.clear(); // a key-up that happened while the panel had focus can never leave a key stuck
   if (!menuOpen) return;
   menuOpen = false;
+  clearOpacityPreview();
+  if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) menuWin.hide();
+  syncPopup();
   if (!menuWin || menuWin.isDestroyed()) return;
-  if (menuWin.isVisible()) menuWin.hide();
   menuDestroyTimer = setTimeout(() => {
     menuDestroyTimer = null;
     if (!menuOpen) menuWin?.destroy();
@@ -683,6 +810,8 @@ function openMenu() {
   const bounds = clampPopupBounds({ ...cursor, width: MENU_W, height: MENU_H }, area);
   clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
   menuOpen = true;
+  syncPopup();
+  clearCtrl();
   if (menuWin && !menuWin.isDestroyed()) {
     menuWin.setBounds(bounds);
     if (!menuWin.webContents.isLoadingMainFrame()) menuWin.webContents.send('menu-open');
@@ -721,7 +850,9 @@ function openMenu() {
     if (menuWin !== panel) return;
     clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
     menuWin = null; menuOpen = false;
-    });
+    clearOpacityPreview();
+    syncPopup();
+  });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key !== 'Escape' || (input.type !== 'keyDown' && input.type !== 'rawKeyDown')) return;
     e.preventDefault();
@@ -742,6 +873,7 @@ function trayState() {
   return {
     lang: settings.get('lang'), today: stats.today(), visible: !!win?.isVisible(),
     paused: !!settings.get('paused'), lockThrough: !!settings.get('lockThrough'),
+    hoverFade: settings.get('hoverFade') !== 'off',
     visibilityShortcutRegistered,
     update: updater ? { ...updater.state } : null,
   };
@@ -751,6 +883,7 @@ function closeTrayMenu() {
   if (!trayWin || trayWin.isDestroyed() || !trayWin.isVisible()) return;
   trayAnchor = null;
   trayWin.hide();
+  syncPopup();
   clearTimeout(trayDestroyTimer);
   trayDestroyTimer = setTimeout(() => { trayDestroyTimer = null; if (!trayWin?.isVisible()) trayWin?.destroy(); }, 60000);
 }
@@ -759,6 +892,7 @@ function openTrayMenu() {
   trayOpenedAt = Date.now();
   clearTimeout(trayDestroyTimer); trayDestroyTimer = null;
   trayAnchor = screen.getCursorScreenPoint();
+  clearCtrl();
   if (trayWin && !trayWin.isDestroyed()) {
     if (!trayWin.webContents.isLoadingMainFrame()) trayWin.webContents.send('tray-open', trayState());
     return;
@@ -774,7 +908,7 @@ function openTrayMenu() {
   panel.setAlwaysOnTop(true, 'screen-saver');
   keepPopupOnScreen(panel);
   panel.on('blur', closeTrayMenu);
-  panel.on('closed', () => { if (trayWin === panel) trayWin = null; });
+  panel.on('closed', () => { if (trayWin === panel) { trayWin = null; syncPopup(); } });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key === 'Escape' && input.type === 'keyDown') { e.preventDefault(); closeTrayMenu(); }
   });
@@ -805,6 +939,7 @@ function placeTrayMenu(height) {
   }
   if (!visible || anchor) {
     if (!visible) trayWin.show();
+    syncPopup();
     trayWin.focus();
     trayWin.moveTop();
   }
@@ -816,6 +951,7 @@ function trayAction(action) {
     show: () => toggleVisible(),
     pause: () => { settings.set('paused', !settings.get('paused')); syncHook(); pushSettings(); rebuildMenus(); },
     lock: () => toggleSetting('lockThrough'),
+    fade: () => setHoverFade(settings.get('hoverFade') === 'off' ? settings.get('lastHoverFade') : 'off'),
     feed: () => { wake(); send('feed'); },
     pet: () => { wake(); act('spin'); },
     panel: () => { wake(); openMenu(); },
@@ -841,6 +977,17 @@ function setMenuSetting({ key, value, preview }) {
   switch (key) {
     case 'scale':
       if (Number.isFinite(value)) setScale(value, preview === true);
+      return;
+    case 'opacity':
+      if (menuOpen && menuWin?.isVisible()) setOpacity(value, preview === true);
+      return;
+    case 'hoverFade':
+      setHoverFade(value);
+      return;
+    case 'peekStyle':
+      if (normalizePeekStyle(value) !== value || settings.get(key) === value) return;
+      settings.set(key, value);
+      pushSettings({ peekStyle: value });
       return;
     case 'volume': {
       if (!Number.isFinite(value)) return;
@@ -884,7 +1031,8 @@ function setupIpc() {
     quit: quitWithGoodbye,
     close: () => {}, // the handler below already closes the panel
   };
-  ipcMain.on('set-ignore', (e, v) => { if (fromPet(e)) setIgnore(!!v); });
+  ipcMain.on('set-ignore', (e, state) => { if (fromPet(e) && state) setIgnore(!!state.ignore, state.propActive === true); });
+  ipcMain.on('pointer-released', (e) => { if (fromPet(e) && ignoring === false) clearMouseButtons(); });
   ipcMain.on('drag-start', (e) => {
     if (!fromPet(e) || powerBlocks.size) return;
     if (menuOpen) closeMenu();
@@ -948,6 +1096,12 @@ app.whenReady().then(() => {
   const file = path.join(dir, 'settings.json');
   const defaults = existsSync(file) ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, lang: app.getLocale().startsWith('zh') ? 'zh' : 'en' };
   settings = new JsonStore(file, defaults);
+  settings.data.opacity = normalizeOpacity(settings.get('opacity'));
+  settings.data.peekStyle = normalizePeekStyle(settings.get('peekStyle'));
+  if (!['off', 'fade', 'peek'].includes(settings.get('hoverFade'))) settings.data.hoverFade = DEFAULT_SETTINGS.hoverFade;
+  if (settings.get('lastHoverFade') !== 'peek') {
+    settings.data.lastHoverFade = settings.get('hoverFade') === 'peek' ? 'peek' : 'fade';
+  }
   if (!SKINS.includes(settings.get('skin'))) settings.set('skin', SKINS[0]);
   stats = new Stats(path.join(dir, 'stats.json'));
   const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
