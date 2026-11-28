@@ -23,7 +23,7 @@ const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
-  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'autoUpdate',
+  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'checkUpdates',
 ];
 const SKINS = ['siamese']; // more cats live in extras/ until they're ready
 const DEV = process.argv.includes('--dev');
@@ -687,10 +687,9 @@ function toggleSetting(key) {
       showTrayBalloon(S().lockHint);
     }
   }
-  if (key === 'autoUpdate' && updater) {
-    const enabled = settings.get(key);
-    updater.setAutoInstall(enabled);
-    if (enabled && updater.state.status === 'available') updater.download();
+  if (key === 'checkUpdates' && updater) {
+    if (settings.get(key)) updater.start();
+    else updater.stop();
   }
   pushSettings();
   rebuildMenus();
@@ -706,7 +705,7 @@ function rebuildMenus() {
   if (settings.get('lockThrough')) lines.push(s.trayLock);
   if (hookFailed) lines.push(s.trayHookUnavailable);
   const up = updater?.state;
-  if (up?.status === 'ready') lines.push(settings.get('autoUpdate') ? s.updateReadyTip(up.version) : s.updateReadyManualTip(up.version));
+  if (up?.status === 'ready') lines.push(settings.get('checkUpdates') ? s.updateReadyTip(up.version) : s.updateReadyManualTip(up.version));
   tray.setToolTip(lines.join('\n'));
   if (trayWin && !trayWin.isDestroyed() && trayWin.isVisible()) trayWin.webContents.send('tray-open', trayState());
 }
@@ -1179,6 +1178,11 @@ app.whenReady().then(() => {
   const file = path.join(dir, 'settings.json');
   const defaults = existsSync(file) ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, lang: app.getLocale().startsWith('zh') ? 'zh' : 'en' };
   settings = new JsonStore(file, defaults);
+  settings.data.checkUpdates = settings.get('checkUpdates') === true;
+  if (Object.hasOwn(settings.data, 'autoUpdate')) {
+    delete settings.data.autoUpdate;
+    settings.save();
+  }
   settings.data.opacity = normalizeOpacity(settings.get('opacity'));
   settings.data.peekStyle = normalizePeekStyle(settings.get('peekStyle'));
   if (!['off', 'fade', 'peek'].includes(settings.get('hoverFade'))) settings.data.hoverFade = DEFAULT_SETTINGS.hoverFade;
@@ -1206,7 +1210,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   setTimeout(announceUpdated, 10000); // after an update the installer has only just finished; let things settle
-  updater.start();
+  if (settings.get('checkUpdates')) updater.start();
   startHook();
   visibilityShortcutRegistered = globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (process.argv.includes('--stats')) openStats();

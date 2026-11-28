@@ -215,37 +215,34 @@
 
   // ---- updates: a quiet row in More, plus a small pill in the header only when a new version exists
   const updatePill = document.getElementById('update-pill');
-  const updateBtn = document.getElementById('update-btn');
-  const updateRow = document.querySelector('.update-row');
-  const autoUpdateRow = document.getElementById('auto-update-row');
+  const updateCheck = document.getElementById('update-check');
+  const updateApply = document.getElementById('update-apply');
+  const updateHint = document.getElementById('update-hint');
+  const updateVersion = document.getElementById('update-version');
   const updateStatus = document.getElementById('update-status');
   let update = null;
   let updateEpoch = 0;
   function renderUpdate() {
     const s = PawI18n.t(lang), u = update;
-    updateRow.hidden = !u;
-    autoUpdateRow.hidden = !u || u.portable || u.status === 'unsupported';
     const ready = u?.status === 'ready', avail = u?.status === 'available';
-    updatePill.hidden = !ready && !avail;
+    updatePill.hidden = updateApply.hidden = !ready && !avail;
     if (!u) return;
-    document.getElementById('update-version').textContent = s.updateVersion(u.current);
+    updateHint.textContent = !u.supported ? s.checkUpdatesDevHint :
+      u.portable ? s.checkUpdatesPortableHint : s.checkUpdatesInstalledHint;
+    updateVersion.textContent = s.updateVersion(u.current);
     const st = s.updateStatus[u.status];
-    updateStatus.title = updateStatus.textContent = typeof st === 'function' ? st(u.version, u.percent) : (st || '');
-    const getLabel = u.portable ? s.updateDownloadPage : s.updateGet;
-    updateBtn.hidden = u.status === 'downloading' || u.status === 'checking' || u.status === 'unsupported';
-    updateBtn.textContent = ready ? s.updateInstall : avail ? getLabel : s.updateCheck;
-    updateBtn.classList.toggle('is-primary', ready || avail);
+    updateStatus.textContent = typeof st === 'function' ? st(u.version, u.percent) : (st || '');
+    updateCheck.disabled = u.status === 'downloading' || u.status === 'checking';
     if (ready || avail) {
+      const actionLabel = ready ? s.updateInstall : u.portable ? s.updateDownloadPage : s.updateGet;
       updatePill.textContent = ready ? s.updatePillReady(u.version) : s.updatePillAvailable(u.version);
-      updatePill.title = ready ? s.updateInstall : getLabel;
+      updatePill.title = updateApply.textContent = actionLabel;
     }
   }
   const applyUpdate = () => paw.send('menu-update', 'apply');
   updatePill.addEventListener('click', applyUpdate);
-  updateBtn.addEventListener('click', () => {
-    if (update && (update.status === 'ready' || update.status === 'available')) applyUpdate();
-    else paw.send('menu-update', 'check');
-  });
+  updateApply.addEventListener('click', applyUpdate);
+  updateCheck.addEventListener('click', () => paw.send('menu-update', 'check'));
   paw.on('menu-update', (u) => { updateEpoch++; update = u; renderUpdate(); });
 
   async function refresh() {

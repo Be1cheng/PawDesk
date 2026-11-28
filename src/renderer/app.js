@@ -59,7 +59,7 @@
   let hover = null, ignoring = true;
   let pointerDown = null, lastClickT = -9, noClickUntil = 0;
   let hasCursor = false, ctrl = false, popupOpen = false, pointerHeld = false, desktopPress = false, secondaryPointer = null;
-  let hookActive = false, fadePressed = false, goodbyeUntil = 0;
+  let hookActive = false, fadePressed = false, immediatePass = false, goodbyeUntil = 0;
   let fadeAmt = 0, fadeTarget = 0, fadeFrom = 0, fadeStart = 0;
   let lookSince = null, leaveSince = null, fastSince = null, insideSince = null, closedAt = -Infinity;
   let stroke = null, strokeUntil = -Infinity, gentleUntil = -Infinity;
@@ -67,7 +67,8 @@
   let scrollUntil = -Infinity, turnStart = 0, turnAngle = 0;
   const motion = [], MOTION_WINDOW = 0.12;
   const dipScale = () => window.innerWidth / S.W;
-  let lensX = 0, lensY = 0;
+  const lens = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, size: 0.45 };
+  let lensSizeFrom = lens.size;
   const PEEK_STYLES = { cozy: { cat: 0.85, desk: 0.22 }, clear: { cat: 0.50, desk: 0.16 } };
   const PEEK_REACTION = 0.3;
   const hoverFadeMode = () => settings.hoverFade === 'peek' && !hookActive ? 'fade' : settings.hoverFade;
@@ -482,51 +483,68 @@
     stroke.ux = ux; stroke.uy = uy; stroke.t = t;
   }
 
-  // Treat motion as stationary while all samples fit in a 6 DIP patch. Use path length so a
-  // reversal doesn't look like a stop, and clip the first segment at the window boundary.
+  // Measure travel outside a moving 10 DIP deadzone. Small reversals during a slow
+  // read don't add up to a swipe, but a real change of direction still counts.
   function intentSpeed(t) {
     const start = t - MOTION_WINDOW;
     while (motion.length > 1 && motion[1].t <= start) motion.shift();
     if (motion.length < 2) return 0;
-    let distance = 0, span = 0;
-    const end = motion[motion.length - 1];
+    const p = motion[0], q = motion[1], jitter = 10;
+    const u = p.t < start ? (start - p.t) / (q.t - p.t) : 0;
+    let x = S.lerp(p.x, q.x, u), y = S.lerp(p.y, q.y, u), distance = 0;
     for (let i = 1; i < motion.length; i++) {
-      const p = motion[i - 1], q = motion[i];
-      const fraction = p.t >= start ? 1 : (q.t - start) / (q.t - p.t);
-      const dx = (q.x - p.x) * fraction, dy = (q.y - p.y) * fraction;
-      distance += Math.hypot(dx, dy);
-      span = Math.max(span, Math.hypot(q.x - dx - end.x, q.y - dy - end.y));
+      const dx = motion[i].x - x, dy = motion[i].y - y, d = Math.hypot(dx, dy);
+      if (d <= jitter) continue;
+      distance += d - jitter;
+      x += dx * (1 - jitter / d); y += dy * (1 - jitter / d);
     }
-    return span <= 6 ? 0 : distance / MOTION_WINDOW;
+    return distance > 0 ? (distance + jitter) / MOTION_WINDOW : 0;
   }
-  const suppressHover = (t) => fadeAmt > PEEK_REACTION && t >= strokeUntil;
+  const suppressHover = (t) => (immediatePass || fadeAmt > PEEK_REACTION) && t >= strokeUntil;
 
   function setFadeTarget(target) {
     if (target === fadeTarget) return;
     fadeFrom = fadeAmt;
     fadeStart = now();
     fadeTarget = target;
-    if (!target) closedAt = fadeStart;
-    if (fadeAmt === 0) { lensX = cursor.x; lensY = cursor.y; }
+    if (!target) { closedAt = fadeStart; immediatePass = false; }
+    if (target && fadeAmt === 0) {
+      lens.x = lens.tx = cursor.x; lens.y = lens.ty = cursor.y;
+      lens.vx = lens.vy = 0; lens.size = 0.45;
+    }
+    lensSizeFrom = lens.size;
     pokeLoop();
   }
 
   function advanceFade(t, dt) {
     if (fadeAmt !== fadeTarget) {
-      const u = S.clamp((t - fadeStart) / (fadeTarget ? 0.18 : 0.26), 0, 1);
-      const next = S.lerp(fadeFrom, fadeTarget, u * u * (3 - 2 * u));
-      const amount = Math.abs(next - fadeTarget) <= 0.004 ? fadeTarget : next;
+      const u = S.clamp((t - fadeStart) / (fadeTarget ? 0.26 : 0.22), 0, 1);
+      const e = fadeTarget ? ease(u) : u * u * (3 - 2 * u);
+      const amount = u === 1 ? fadeTarget : S.lerp(fadeFrom, fadeTarget, e);
+      lens.size = S.lerp(lensSizeFrom, fadeTarget ? 1 : lensSizeFrom * 0.70, e);
       if (fadeAmt <= PEEK_REACTION && amount > PEEK_REACTION) {
         hunt = 0;
         if (huntPhase === 1) huntPhase = 0; // stop the wind-up, let an airborne cat land
       }
       fadeAmt = st.peek = amount;
     }
-    if (fadeAmt > 0.001) {
-      const follow = 1 - Math.exp(-dt / 0.020);
-      lensX = S.lerp(lensX, cursor.x, follow);
-      lensY = S.lerp(lensY, cursor.y, follow);
+    if (lensMoving()) {
+      // Exact critically damped step for a fixed target, even after a long frame.
+      const tau = 0.07, decay = Math.exp(-dt / tau);
+      const dx = lens.x - lens.tx, dy = lens.y - lens.ty;
+      const ax = lens.vx + dx / tau, ay = lens.vy + dy / tau;
+      lens.x = lens.tx + (dx + ax * dt) * decay;
+      lens.y = lens.ty + (dy + ay * dt) * decay;
+      lens.vx = (lens.vx - ax * dt / tau) * decay;
+      lens.vy = (lens.vy - ay * dt / tau) * decay;
+      if (Math.hypot(lens.x - lens.tx, lens.y - lens.ty) < 0.05 && Math.hypot(lens.vx, lens.vy) < 1) {
+        lens.x = lens.tx; lens.y = lens.ty; lens.vx = lens.vy = 0;
+      }
     }
+  }
+
+  function lensMoving() {
+    return fadeAmt > 0 && (lens.x !== lens.tx || lens.y !== lens.ty || lens.vx !== 0 || lens.vy !== 0);
   }
 
   function cancelCtrl() {
@@ -534,7 +552,7 @@
   }
 
   function resetFade() {
-    fadePressed = false;
+    fadePressed = immediatePass = false;
     cancelCtrl();
     lookSince = leaveSince = fastSince = insideSince = null;
     stroke = null; turnAngle = 0; motion.length = 0;
@@ -560,8 +578,7 @@
 
   function revealLens() {
     setFadeTarget(1);
-    fadeAmt = st.peek = 1;
-    lensX = cursor.x; lensY = cursor.y;
+    immediatePass = true; // wheel packets and Ctrl chords keep their target during the opening
     updateHover();
     pokeLoop();
   }
@@ -592,9 +609,11 @@
       return;
     }
     leaveSince = null;
+    // Remember the last in-range sample through the leave delay and shrink-out.
+    if (fadeTarget) { lens.tx = cursor.x; lens.ty = cursor.y; }
     const desk = hover === 'keyboard' || hover === 'mouse' || (!hover && cursor.y >= S.KQ.tl.y - 12);
     const speed = intentSpeed(t);
-    const limit = fadeTarget ? (desk ? 500 : 450) : (desk ? 220 : 140);
+    const limit = fadeTarget ? 600 : (desk ? 300 : 220);
     if (!desktopPress && t >= scrollUntil && speed > limit) {
       lookSince = null;
       fastSince ??= t;
@@ -604,8 +623,8 @@
     }
     fastSince = null;
     lookSince ??= t;
-    let dwell = desk ? 0.18 : 0.32;
-    if (hover === 'head') dwell = stroke?.length >= 12 && t - stroke.t < 1.2 ? 0.9 : 0.48;
+    let dwell = desk ? 0.25 : 0.32;
+    if (hover === 'head') dwell = stroke?.length >= 12 && t - stroke.t < 1.2 ? 0.9 : 0.42;
     if (t - closedAt < 1) dwell = 0.12;
     if (desktopPress) dwell = 0.08;
     if (t - lookSince >= dwell) setFadeTarget(1);
@@ -620,7 +639,7 @@
     const mode = hoverFadeMode();
     if (mode !== 'off') updateFade(mode, propActive && !desktopPress, t);
     const scrolling = t < scrollUntil && !ctrl;
-    const clickThrough = fadeTarget && fadeAmt >= 0.75 && hover && (scrolling ||
+    const clickThrough = fadeTarget && (immediatePass || fadeAmt >= 0.75) && hover && (scrolling ||
       (mode === 'peek' && t - insideSince >= 0.12));
     const ig = hidden || desktopPress || (!propActive && (settings.lockThrough || !!clickThrough ||
       (!hover && !pointerDown && secondaryPointer === null && !st.held)));
@@ -1183,18 +1202,18 @@
     const oval = 0.74;
 
     ctx.save();
-    ctx.translate(lensX, lensY);
+    ctx.translate(lens.x, lens.y);
     ctx.scale(1, oval);
-    const mask = ctx.createRadialGradient(0, 0, core, 0, 0, outer);
-    for (let i = 0; i <= 8; i++) {
-      const u = i / 8;
+    const mask = ctx.createRadialGradient(0, 0, core * lens.size, 0, 0, outer * lens.size);
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24;
       const kept = S.lerp(0.08, catOpacity, u * u * (3 - 2 * u));
       mask.addColorStop(u, `rgba(0,0,0,${1 - kept})`);
     }
     ctx.globalCompositeOperation = 'destination-out';
     ctx.globalAlpha = fadeAmt;
     ctx.fillStyle = mask;
-    ctx.fillRect(-lensX - 1, -lensY / oval - 1, canvas.width / pxScale + 2, canvas.height / (pxScale * oval) + 2);
+    ctx.fillRect(-lens.x - 1, -lens.y / oval - 1, canvas.width / pxScale + 2, canvas.height / (pxScale * oval) + 2);
     ctx.restore();
   }
 
@@ -1256,7 +1275,7 @@
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const action = fadeAmt !== fadeTarget || t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+    const action = fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
       || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
     const lively = t - cursor.moved < 1.2 || t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;

@@ -696,37 +696,31 @@ h1 {
 }
 
 /* ---- updates: quiet row in More, small pill in the header only when there is a new version */
+#update-hint { display: block; overflow: visible; white-space: normal; }
+
 .update-row {
-  display: flex;
-  min-height: 40px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 6px 4px;
-}
-
-.update-row[hidden] { display: none; }
-
-.update-text {
   display: grid;
-  min-width: 0;
-  line-height: 17px;
+  min-height: 40px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 6px 4px;
 }
 
 #update-version { color: var(--ink); font-size: 12.5px; }
 
 #update-status {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  grid-column: 1 / -1;
   overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 11.5px;
+  line-height: 17px;
 }
 
+#update-status:has(+ #update-apply:not([hidden])) { grid-column: 1; }
+
 .update-btn {
-  flex: none;
+  justify-self: end;
   min-height: 26px;
   padding-inline: 11px;
   border: 1px solid #e8d4c8;
@@ -736,7 +730,8 @@ h1 {
   font-size: 12px;
 }
 
-.update-btn:hover { background: #f8e7e2; }
+.update-btn:hover:enabled { background: #f8e7e2; }
+.update-btn:disabled { opacity: .55; cursor: default; }
 .update-btn[hidden] { display: none; }
 .update-btn.is-primary { border-color: #e9b3c1; background: #fbe4ea; color: #984653; }
 .update-btn.is-primary:hover { background: #f7d6df; }

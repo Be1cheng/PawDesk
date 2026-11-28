@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
   x: null,
   y: null,
   visible: true,
-  autoUpdate: true,   // download new versions in the background and install them on quit
+  checkUpdates: false, // opt in to background update checks
   lastVersion: null,  // to say "updated to vX" once after an update
 };
 

@@ -207,17 +207,16 @@
                   <input type="checkbox" role="switch" data-setting="autoStart" aria-labelledby="startup-label" aria-describedby="startup-hint" />
                   <span class="switch-hint" id="startup-hint" data-i18n="autoStartHint"></span>
                 </label>
-                <label class="switch-row" id="auto-update-row" hidden>
-                  <span id="update-label" data-i18n="autoUpdate"></span>
-                  <input type="checkbox" role="switch" data-setting="autoUpdate" aria-labelledby="update-label" aria-describedby="update-hint" />
-                  <span class="switch-hint" id="update-hint" data-i18n="autoUpdateHint"></span>
+                <label class="switch-row">
+                  <span id="update-label" data-i18n="checkUpdates"></span>
+                  <input type="checkbox" role="switch" data-setting="checkUpdates" aria-labelledby="update-label" aria-describedby="update-hint" />
+                  <span class="switch-hint" id="update-hint"></span>
                 </label>
                 <div class="update-row">
-                  <span class="update-text">
-                    <span id="update-version"></span>
-                    <span id="update-status" aria-live="polite"></span>
-                  </span>
-                  <button class="update-btn" id="update-btn" type="button"></button>
+                  <span id="update-version"></span>
+                  <button class="update-btn" id="update-check" type="button" data-i18n="updateCheck"></button>
+                  <span id="update-status" aria-live="polite"></span>
+                  <button class="update-btn is-primary" id="update-apply" type="button" hidden></button>
                 </div>
               </div>
             </div>
