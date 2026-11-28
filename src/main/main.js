@@ -592,15 +592,22 @@ let lastWheel = -Infinity;
 // Letters, digits and symbols are what spell out text (and passwords). With the icon or meow keycap style
 // they leave the main process as anonymous presses; a held Ctrl / Alt / Win shortcut is still shown.
 const CHAR_KEY = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote|IntlBackslash|IntlRo|IntlYen)$/;
-const SHORTCUT_MOD = /^(?:Ctrl|Alt|Meta)(?:Right)?$/;
+// Ctrl / Win chords are shortcuts. Alt is not: AltGr (reported as Ctrl + right Alt) and Alt + numpad codes type text.
+const SHORTCUT_MOD = /^(?:Ctrl|Meta)(?:Right)?$/;
 const softDown = new Set();
 function softMask(name) {
   if (settings.get('privacyMode') !== 'stream' || !CHAR_KEY.test(name)) return false;
   // A modifier counts only while it is really down: Windows repeats a held key, so a press or repeat within
   // the last 1.1 s proves it. A lost key-up can never turn later letters into a visible "shortcut".
   const tick = performance.now();
-  for (const [code, at] of held) if (tick - at < 1100 && SHORTCUT_MOD.test(keyNames[code] || '')) return false;
-  return true;
+  let shortcut = false;
+  for (const [code, at] of held) {
+    if (tick - at >= 1100) continue;
+    const mod = keyNames[code] || '';
+    if (/^Alt(?:Right)?$/.test(mod)) return true; // AltGr or Alt codes: text, keep it hidden
+    if (SHORTCUT_MOD.test(mod)) shortcut = true;
+  }
+  return !shortcut;
 }
 
 const inputHandlers = {
