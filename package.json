@@ -1,7 +1,7 @@
 {
   "name": "paw-desk",
   "productName": "PawDesk",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "A playful desktop pet cat that types along with your keyboard and mouse. 一只陪你敲键盘的桌面猫。",
   "main": "src/main/main.js",
   "author": "Be1cheng",
