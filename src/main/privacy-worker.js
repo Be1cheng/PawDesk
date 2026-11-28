@@ -8,8 +8,18 @@ const { systemDll } = localRequire('./rawinput-control');
 
 const PRIVATE_PROCESSES = new Set(['1password', 'bitwarden', 'keepass', 'keepassxc', 'dashlane', 'enpass',
   'nordpass', 'lastpass', 'credentialuibroker', 'consent', 'logonui']);
-const PRIVATE_TITLE = /登录|登陆|注册|密码|验证|支付|收银台|银行|sign in|log in|login|sign up|register|password|verify|checkout|payment|bank/i;
-const PRIVATE_FIELD = /密码|账号|帐号|用户名|手机|邮箱|验证码|身份证|银行卡|卡号|支付|password|passwd|pwd|user|username|login|account|email|phone|mobile|otp|code|pin|cvv|card|ssn|iban/i;
+const CODE_EDITORS = new Set(['code', 'cursor', 'devenv', 'idea64', 'pycharm64', 'webstorm64', 'sublime_text', 'notepad++']);
+const LOGIN = /登录|登陆|注册(?!表)|\b(?:sign ?in|log ?in|sign ?up|register)\b/i;
+const PRIVATE_TITLE = /密码|验证码|支付|收银台|网上银行|\b(?:password|checkout|payment|online banking)\b/i;
+const PRIVATE_FIELD = /密码|账号|帐号|用户名|验证码|校验码|动态码|身份证|银行卡|卡号|支付|\b(?:password|passwd|pwd|account|user ?(?:name|id)|login id|pin(?: ?code)?|passcode|(?:verification|security|auth|sms) code|one time code|otp|2fa|totp|mfa|card ?number|(?:credit|debit) card|cvv|cvc|ssn|iban)\b/i;
+const CONTACT = /手机|邮箱|\b(?:e ?mail|phone|mobile)\b/i;
+const SEARCH = /search|搜索|find|filter|query/i;
+const SHARED_HOST = /^(?:Chrome_|Mozilla|HwndWrapper|ApplicationFrame|Windows\.UI\.|Microsoft\.UI\.|WindowsForms\d+\.Window\.)/i;
+
+function tokens(text) {
+  return text.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[\s_\p{P}]+/gu, ' ').trim();
+}
 
 function createFocusReader() {
   const koffi = localRequire('koffi');
@@ -20,11 +30,16 @@ function createFocusReader() {
   const size = koffi.sizeof('void *');
   const info = Buffer.alloc(8 + 6 * size + 16), pid = Buffer.alloc(4);
   info.writeUInt32LE(info.length);
-  return (hwnd = foreground()) => {
-    const thread = hwnd && windowThread(hwnd, pid);
-    if (!thread || !threadInfo(thread, info)) return null;
-    const focus = size === 8 ? Number(info.readBigUInt64LE(16)) : info.readUInt32LE(12);
-    return focus ? { hwnd, pid: pid.readUInt32LE(), focus } : null;
+  const focused = thread => threadInfo(thread, info) && (size === 8 ? Number(info.readBigUInt64LE(16)) : info.readUInt32LE(12));
+  return () => {
+    const hwnd = foreground();
+    if (!hwnd) return null;
+    let focus = focused(0);
+    if (!focus) {
+      const thread = windowThread(hwnd, null);
+      focus = thread && focused(thread);
+    }
+    return focus && windowThread(focus, pid) ? { hwnd, pid: pid.readUInt32LE(), focus } : null;
   };
 }
 
@@ -98,20 +113,20 @@ function createClassifier() {
       for (const id of [30019, 30003, 30005, 30011]) check(addProperty(cache[0], id));
     } catch (err) { dispose(); throw err; }
   }
-  function fieldMatches(getter, element) {
+  function fieldText(getter, element) {
     const out = [null];
     check(getter(element, out));
-    if (!out[0]) return false;
-    try { return PRIVATE_FIELD.test(koffi.decode(out[0], 'char16', stringLength(out[0]))); }
+    if (!out[0]) return '';
+    try { return tokens(koffi.decode(out[0], 'char16', stringLength(out[0]))); }
     finally { freeString(out[0]); }
   }
   function getText(fn, hwnd) {
     const capacity = fn === className ? 256 : 32767;
     const count = fn(hwnd, text, capacity);
-    if (!count || count >= capacity - 1) throw new Error('Window metadata unavailable');
+    if ((!count && fn === className) || count >= capacity - 1) throw new Error('Window metadata unavailable');
     return text.toString('utf16le', 0, count * 2);
   }
-  function query(expected) {
+  function query(expected, title, exe) {
     prepareCache();
     const element = [null], value = [0];
     const cls = getText(className, expected.focus);
@@ -136,33 +151,48 @@ function createClassifier() {
         if (known && variant.readInt16LE(8)) return 'password';
       } finally { clearVariant(variant); }
       check(controlType(element[0], value));
-      if (value[0] !== 50004) return 'unknown'; // an opaque pane cannot establish a safe edit
-      if (fieldMatches(fieldName, element[0]) || fieldMatches(automationId, element[0]) || PRIVATE_FIELD.test(cls)) return 'keyword';
+      if (value[0] < 50000) return 'unknown';
+      if (value[0] !== 50004 && value[0] !== 50003) {
+        lastNative = false;
+        // Virtual controls in a browser or XAML window can change without a new focus HWND.
+        if (SHARED_HOST.test(cls)) return 'public';
+        if (expected.focus !== expected.hwnd && SHARED_HOST.test(getText(className, expected.hwnd))) return 'public';
+        return 'nontext';
+      }
+      const fields = [fieldText(fieldName, element[0]), fieldText(automationId, element[0]), tokens(cls)];
+      if (fields.some(field => PRIVATE_FIELD.test(field))) return 'keyword';
+      if (!fields.some(field => SEARCH.test(field))) {
+        const caption = CODE_EDITORS.has(exe) ? '' : tokens(title);
+        if (fields.some(field => CONTACT.test(field))) {
+          if (LOGIN.test(caption) || fields.some(field => LOGIN.test(field))) return 'keyword';
+        } else if (LOGIN.test(caption) || PRIVATE_TITLE.test(caption)) return 'title';
+      }
       return known ? 'public' : 'unknown';
     } finally { release(element[0]); }
   }
   function classify(expected) {
     const { hwnd, pid } = expected;
-    if (!sameFocus(expected, readFocus(hwnd))) return 'unknown';
-    const now = performance.now();
+    lastNative = false;
+    if (!sameFocus(expected, readFocus())) return 'unknown';
+    const now = Date.now();
     for (const [key, entry] of sticky) if (now >= entry.until) sticky.delete(key);
     const handle = open(0x1000, 0, pid);
     if (!handle) return 'unknown';
+    let exe;
     try {
       length.writeUInt32LE(text.length / 2);
       if (!imageName(handle, 0, text, length)) return 'unknown';
-      const exe = path.win32.parse(text.toString('utf16le', 0, length.readUInt32LE() * 2)).name;
-      if (PRIVATE_PROCESSES.has(exe.toLowerCase())) return 'process';
+      exe = path.win32.parse(text.toString('utf16le', 0, length.readUInt32LE() * 2)).name.toLowerCase();
+      if (PRIVATE_PROCESSES.has(exe)) return 'process';
     } finally { close(handle); }
     const title = getText(windowText, hwnd);
     const titleHash = () => require('node:crypto').createHash('sha256').update(title).digest('hex');
     const entry = sticky.get(hwnd);
     if (entry && (entry.titleHash !== titleHash() || entry.pid !== pid)) sticky.delete(hwnd);
     if (sticky.has(hwnd)) return 'sticky';
-    if (PRIVATE_TITLE.test(title)) return 'title';
-    const reason = query(expected);
-    if (!sameFocus(expected, readFocus(hwnd)) || title !== getText(windowText, hwnd)) return 'unknown';
-    if (reason === 'password') sticky.set(hwnd, { pid, titleHash: titleHash(), until: performance.now() + 120000 });
+    const reason = query(expected, title, exe);
+    if (!sameFocus(expected, readFocus()) || title !== getText(windowText, hwnd)) return 'unknown';
+    if (reason === 'password') sticky.set(hwnd, { pid, titleHash: titleHash(), until: Date.now() + 120000 });
     return reason;
   }
   return { classify, dispose, sticky, native: () => lastNative };

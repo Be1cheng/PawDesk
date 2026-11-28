@@ -3,11 +3,9 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { createFocusReader, sameFocus } = require('./privacy-worker');
 
-const NAVIGATES = new Set(['Tab', 'Enter', 'NumpadEnter', 'Escape']);
 const TYPING = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Space|Backspace|Delete|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote)$/;
-// A public verdict is trusted for FRESH ms in a native edit (its own window), but only SHARED_FRESH ms in hosts
-// where every field shares one window (browsers, Electron, XAML): a script can move focus without a click there.
-const DEADLINE = 350, RETRY = 1000, FRESH = 3000, SHARED_FRESH = 1000, HOLD = 1500;
+const DEADLINE = 350, SETTLE = 120, CONFIRM = 200, SHARED_FRESH = 1000, HOLD = 1500;
+const BACKOFF = [1000, 3000, 10000], MAX_RETIRING = 3;
 const MODIFIER = /^(?:Shift|Ctrl|Alt|Meta)(?:Right)?$|^CapsLock$/;
 
 function startWorker(sticky) {
@@ -20,11 +18,12 @@ function startWorker(sticky) {
 }
 
 function createInputPrivacy(onChange, log) {
-  let automatic = false, manual = false, on = false;
-  let readFocus, focus, worker, pending, watchdog, holdTimer;
-  let sticky = [], retiring = false;
-  let epoch = 0, serial = 0, freshUntil = 0, retryAt = 0, holdUntil = 0, publicField = false, privateField = false, lastKey = 0;
-  const hiddenDown = new Set();
+  let automatic = false, manual = false, closed = false, on = false;
+  let readFocus, focus, worker, pending, watchdog, checkTimer, holdTimer;
+  let epoch = 0, serial = 0, checkAt = 0, freshUntil = 0, holdUntil = 0, lastKey = -Infinity;
+  let verdict = 'pending', confirming = false, wanted = false, nontextFresh = SHARED_FRESH;
+  let sticky = [], blockedFocus, crashes = 0, spawnAt = 0;
+  const retiring = new Set(), failures = new Map(), hiddenDown = new Map(), shortcuts = new Set();
 
   function publish(next) {
     if (next !== on) { on = next; onChange(on); }
@@ -42,101 +41,178 @@ function createInputPrivacy(onChange, log) {
   }
   function invalidate() {
     epoch++;
+    clearTimeout(checkTimer);
+    checkTimer = null;
+    wanted = confirming = false;
+    verdict = 'pending';
     freshUntil = 0;
-    publicField = privateField = false;
+    nontextFresh = SHARED_FRESH;
+    checkAt = performance.now() + SETTLE;
   }
-  function failed() {
-    publicField = privateField = false;
-    freshUntil = 0;
-    retryAt = performance.now() + RETRY;
+  function focusKey(f) { return f.hwnd + ':' + f.pid + ':' + f.focus; }
+  function failed(f) {
+    const key = focusKey(f);
+    const level = Math.min((failures.get(key)?.level ?? -1) + 1, BACKOFF.length - 1);
+    failures.delete(key);
+    if (failures.size >= 32) failures.delete(failures.keys().next().value);
+    failures.set(key, { level, until: performance.now() + BACKOFF[level] });
+    if (sameFocus(focus, f)) {
+      verdict = 'pending';
+      freshUntil = 0;
+      confirming = false;
+      nontextFresh = SHARED_FRESH;
+    }
+  }
+  function detach() {
+    clearTimeout(watchdog);
+    worker = pending = null;
+  }
+  function retire() {
+    if (!worker) return;
+    const current = worker;
+    detach();
+    retiring.add(current);
+    const timer = setTimeout(() => { current.terminate().catch(() => {}); }, 5000);
+    timer.unref();
+    current.once('exit', () => { clearTimeout(timer); retiring.delete(current); });
+    try { current.postMessage({ id: 0 }); } catch (_) { /* already exiting */ }
+  }
+  function timeout() {
+    const f = pending.focus;
+    failed(f);
+    if (sameFocus(focus, f)) blockedFocus = f;
+    retire();
+    log?.('timeout');
+    pump();
+  }
+  function crashed(started) {
+    invalidate();
+    if (performance.now() - started >= 60000) crashes = 0;
+    spawnAt = performance.now() + (BACKOFF[crashes++] ?? Infinity);
+  }
+  function result({ id, reason, native, sticky: windows }) {
+    if (id !== pending?.id) return;
+    const request = pending, now = performance.now();
+    if (now >= request.deadline) { timeout(); return; }
+    pending = null;
+    clearTimeout(watchdog);
+    if (windows) sticky = windows;
+    if (request.epoch !== epoch) { pump(); return; }
+    wanted = false;
+    log?.(reason);
+    if (reason === 'unknown') { failed(request.focus); return; }
+    failures.delete(focusKey(request.focus));
+    if (reason === 'public' || reason === 'nontext') {
+      if (!native && !confirming) {
+        verdict = 'pending';
+        confirming = wanted = true;
+        checkAt = now + CONFIRM;
+        pump();
+        return;
+      }
+      verdict = 'public';
+      freshUntil = now + (native ? Infinity : reason === 'nontext' ? nontextFresh : SHARED_FRESH);
+      nontextFresh = reason === 'nontext' ? Math.min(nontextFresh * 2, 16000) : SHARED_FRESH;
+    } else {
+      verdict = 'private';
+      freshUntil = now + (native ? Infinity : SHARED_FRESH);
+      if (now - lastKey < 600) privateKey(now);
+    }
+    confirming = false;
   }
   function getWorker() {
     if (worker) return worker;
     const current = worker = startWorker(sticky);
-    current.on('message', ({ id, reason, native, sticky: windows }) => {
-      if (current !== worker || id !== pending?.id) return;
-      if (windows) sticky = windows; // preserves password windows if a later provider hangs
-      const request = pending;
-      pending = null;
-      clearTimeout(watchdog);
-      if (request.epoch !== epoch || request.timedOut) return;
-      if (performance.now() >= request.deadline || reason === 'unknown') { failed(); log?.('unknown'); return; }
-      publicField = reason === 'public';
-      privateField = !publicField;
-      freshUntil = performance.now() + (native ? FRESH : SHARED_FRESH);
-      // the key that started this check is already hidden; show the cover pose only for a confirmed private field
-      if (privateField && performance.now() - lastKey < 600) privateKey(performance.now());
-      log?.(reason);
-    });
-    const lost = () => {
+    const started = performance.now();
+    current.on('message', message => { if (current === worker) result(message); });
+    current.on('error', () => { if (current === worker) { retire(); crashed(started); } });
+    current.on('exit', () => {
       if (current !== worker) return;
-      worker = pending = null;
-      clearTimeout(watchdog);
-      failed();
-    };
-    current.on('error', lost);
-    current.on('exit', lost);
+      detach();
+      crashed(started);
+    });
     current.unref();
     return current;
   }
-  function request(now) {
-    const current = getWorker();
-    pending = { id: ++serial, epoch, deadline: now + DEADLINE };
-    try { current.postMessage({ id: pending.id, focus }); }
-    catch (err) { pending = null; throw err; }
-    watchdog = setTimeout(() => {
-      pending.timedOut = true;
-      failed();
-      log?.('timeout');
-    }, Math.max(0, pending.deadline - performance.now()));
+  // Only typing asks for UIA. A burst before focus settles needs one delayed
+  // request, and a shared public result needs one independent confirmation.
+  function pump() {
+    if (!wanted || closed || !automatic || manual || !focus || pending || checkTimer) return;
+    const now = performance.now();
+    if (now < freshUntil || sameFocus(blockedFocus, focus) || now < spawnAt ||
+        now < (failures.get(focusKey(focus))?.until ?? 0) || retiring.size >= MAX_RETIRING) return;
+    if (now < checkAt) {
+      checkTimer = setTimeout(() => { checkTimer = null; pump(); }, Math.ceil(checkAt - now));
+      return;
+    }
+    try {
+      const current = getWorker();
+      wanted = false;
+      pending = { id: ++serial, epoch, focus, deadline: now + DEADLINE };
+      current.postMessage({ id: serial, focus });
+      watchdog = setTimeout(timeout, Math.max(0, pending.deadline - performance.now()));
+    } catch (_) { retire(); crashed(); }
   }
   function checkDown(name, now) {
-    try {
-      readFocus ??= createFocusReader();
-      const next = readFocus();
-      // any key that can move the caret or focus (Tab, arrows, PageUp, F-keys, shortcuts) asks again before the next typed key
-      if (!sameFocus(focus, next) || NAVIGATES.has(name) || (!TYPING.test(name) && !MODIFIER.test(name))) invalidate();
-      focus = next;
-      if (focus && now >= freshUntil && now >= retryAt && TYPING.test(name)) {
-        if (pending?.timedOut && !retiring) {
-          // A provider can outlive both COM timeouts. Don't queue newer keys behind it.
-          retiring = true;
-          worker.postMessage({ id: 0 }); // release COM on its owning thread once the provider returns
-          worker.once('exit', () => { retiring = false; });
-          worker = pending = null;
-        }
-        if (!pending) request(now);
-      }
-    } catch (_) { failed(); }
+    let next;
+    try { readFocus ??= createFocusReader(); next = readFocus(); }
+    catch (_) { next = null; }
+    const typing = TYPING.test(name);
+    if (!sameFocus(focus, next) || (!MODIFIER.test(name) && (!typing || shortcuts.size))) invalidate();
+    focus = next;
+    if (focus && !sameFocus(focus, blockedFocus)) blockedFocus = null;
+    if (typing && !shortcuts.size && now >= freshUntil) { wanted = true; pump(); }
   }
   function key(code, name, down, paired) {
     const now = performance.now();
-    if (automatic && !manual && down) checkDown(name, now);
-    if (down) lastKey = now;
-    // keys stay hidden while a field is unclassified or private; the cat covers its eyes only for a confirmed private field
-    const sensitive = manual || (automatic && (!publicField || now >= freshUntil || (!down && !paired)));
-    if (automatic && !manual && privateField && now < freshUntil) privateKey(now);
-    const hidden = sensitive || on || hiddenDown.has(code);
-    if (down && hidden) hiddenDown.add(code);
-    if (!down) hiddenDown.delete(code);
-    return hidden;
+    if (automatic && !manual && !closed) {
+      if (/^(?:Ctrl|Alt|Meta)(?:Right)?$/.test(name)) {
+        if (down) shortcuts.add(code); else shortcuts.delete(code);
+      }
+      if (down) { lastKey = now; checkDown(name, now); }
+    }
+    let mask = null;
+    if (manual) mask = 'hidden';
+    else if (automatic && verdict === 'private' && (on || now < freshUntil)) { privateKey(now); mask = 'private'; }
+    else if (automatic && (verdict !== 'public' || now >= freshUntil || (!down && !paired))) mask = 'pending';
+    else if (on) mask = 'pending';
+    // Never reveal the release of a masked press, including across a mode change.
+    const previous = hiddenDown.get(code);
+    if (down) {
+      if (paired && previous && !mask) mask = 'pending';
+      if (mask) hiddenDown.set(code, previous || mask);
+    } else {
+      if (previous === 'pending') mask = 'pending';
+      else mask ||= previous || null;
+      hiddenDown.delete(code);
+    }
+    return mask;
   }
   function configure(auto, always) {
+    if (closed) return;
     automatic = auto && process.platform === 'win32';
     manual = always;
     invalidate();
-    publish(automatic && !manual && performance.now() < holdUntil); // always-private mode keeps its own look
+    if (!automatic || manual) {
+      retire();
+      shortcuts.clear();
+      holdUntil = crashes = spawnAt = 0;
+      clearTimeout(holdTimer);
+      holdTimer = null;
+      publish(false);
+    }
   }
   function reset() {
     invalidate();
     focus = null;
     hiddenDown.clear();
+    shortcuts.clear();
   }
   function close() {
+    closed = true;
+    reset();
     clearTimeout(holdTimer);
-    clearTimeout(watchdog);
-    worker?.postMessage({ id: 0 });
-    worker = pending = null;
+    retire();
   }
   return { key, invalidate, configure, reset, close, get on() { return on; } };
 }

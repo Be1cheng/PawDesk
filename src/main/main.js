@@ -498,6 +498,7 @@ function clearMouseButtons() {
 
 function trackButton(button, down) {
   if (!Number.isInteger(button) || button < 1 || button > 5) return false;
+  inputPrivacy.invalidate();
   const held = mouseButtons.size > 0;
   if (down) mouseButtons.add(button);
   else mouseButtons.delete(button);
@@ -578,28 +579,31 @@ let lastWheel = -Infinity;
 const inputHandlers = {
   kd(e) {
     const name = keyNames[e.keycode] || 'Unknown';
-    const hidden = inputPrivacy.key(e.keycode, name, true, held.has(e.keycode));
-    if (!hidden) trackCtrl(e, true);
+    const mask = inputPrivacy.key(e.keycode, name, true, held.has(e.keycode));
+    if (!mask) trackCtrl(e, true);
     const now = Date.now();
     // Filter auto-repeat and let a key recover if its key-up was lost.
     const prev = held.get(e.keycode);
     const tick = performance.now();
     held.set(e.keycode, tick);
     if (prev !== undefined && tick - prev < 1100) return;
-    const kpm = stats.key(now);
     if (now - lastKeyAt > 5 * 60 * 1000) typingSince = now;
     lastKeyAt = now;
-    send('input', { t: 'kd', name: hidden ? 'Hidden' : name, kpm });
+    const packet = { t: 'kd', name: mask ? 'Hidden' : name };
+    if (mask !== 'private') packet.kpm = stats.key(now);
+    if (mask === 'pending') packet.pending = true;
+    send('input', packet);
   },
   ku(e) {
     const name = keyNames[e.keycode] || 'Unknown';
-    const hidden = inputPrivacy.key(e.keycode, name, false, held.has(e.keycode));
-    if (!hidden) trackCtrl(e, false);
+    const mask = inputPrivacy.key(e.keycode, name, false, held.has(e.keycode));
+    if (!mask) trackCtrl(e, false);
     held.delete(e.keycode);
-    send('input', { t: 'ku', name: hidden ? 'Hidden' : name });
+    const packet = { t: 'ku', name: mask ? 'Hidden' : name };
+    if (mask === 'pending') packet.pending = true;
+    send('input', packet);
   },
   md(e) {
-    inputPrivacy.invalidate();
     const tracked = trackButton(e.button, true);
     reconcileCtrl(e);
     if (!tracked) return;

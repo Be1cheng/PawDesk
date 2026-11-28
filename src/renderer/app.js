@@ -287,8 +287,11 @@
         }
         ctrlKeyPending = false;
         if (typeof e.kpm === 'number') kpm = e.kpm;
-        pressKey(e.name); break;
-      case 'ku': releaseKey(e.name); break;
+        if (!e.pending) pressKey(e.name);
+        break;
+      case 'ku':
+        if (!e.pending) releaseKey(e.name);
+        break;
       case 'reset':
         releaseAll();
         hasCursor = ctrl = pointerHeld = desktopPress = false;
