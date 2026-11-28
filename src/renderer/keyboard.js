@@ -18,7 +18,7 @@
     __proto__: null,
     Escape: 'Q', Backquote: 'Q', Tab: 'Q', CapsLock: 'Shift',
     Minus: 'P', Equal: 'Backspace', BracketLeft: 'P', BracketRight: 'Backspace', Backslash: 'Backspace',
-    Semicolon: 'L', Quote: 'Enter', Slash: 'Period',
+    Semicolon: 'L', Quote: 'Enter', Slash: 'Period', IntlBackslash: 'Z', IntlYen: 'Backspace', IntlRo: 'Period',
     ShiftRight: 'Shift', CtrlRight: 'Ctrl', MetaRight: 'Meta',
     F11: 'P', F12: 'Backspace', F23: 'P', F24: 'Backspace',
     Delete: 'Backspace', Insert: 'Backspace', Home: 'P', End: 'Fn', PageUp: 'Backspace', PageDown: 'Fn',
@@ -39,6 +39,7 @@
   const LABEL = {
     __proto__: null,
     Backquote: '`', Minus: '-', Equal: '=', Backspace: 'Bksp', Tab: 'Tab', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+    IntlBackslash: '\\', IntlYen: '¥', IntlRo: '\\',
     CapsLock: 'Caps', Semicolon: ';', Quote: "'", Enter: 'Enter', Shift: 'Shift', ShiftRight: 'Shift', Comma: ',', Period: '.', Slash: '/',
     Ctrl: 'Ctrl', CtrlRight: 'Ctrl', Alt: 'Alt', AltRight: 'Alt', Meta: 'Win', MetaRight: 'Win', Space: 'Space', Escape: 'Esc',
     Delete: 'Del', Insert: 'Ins', Home: 'Home', End: 'End', PageUp: 'PgUp', PageDown: 'PgDn', PrintScreen: 'PrtSc',

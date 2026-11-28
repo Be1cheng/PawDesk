@@ -87,8 +87,10 @@
     const now = performance.now();
     if (now - (lastSpecial[kind] || 0) < cool) return;
     lastSpecial[kind] = now;
-    const a = ctx(kind === 'save' ? 0.2 : 0.12), t = a.currentTime;
+    // a little lookahead so the short attack is never cut by the audio thread
+    const a = ctx(kind === 'save' ? 0.2 : 0.12), t = a.currentTime + 0.005;
     const o = a.createOscillator(), g = a.createGain();
+    g.gain.value = 0.0001;
     o.onended = () => { o.disconnect(); g.disconnect(); };
     o.connect(g).connect(master);
     if (kind === 'enter') {
@@ -118,7 +120,7 @@
       o.start(t); o.stop(t + 0.052);
     } else if (kind === 'save') {
       o.type = 'sine';
-      o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(880, t + 0.055);
+      o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(660, t + 0.045); o.frequency.exponentialRampToValueAtTime(880, t + 0.06); // a quick glide, not a jump
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.065, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
       o.start(t); o.stop(t + 0.185);
     }
@@ -178,6 +180,8 @@
   function playPiano(kind) {
     if (!opts.keys || opts.volume <= 0 || pianoActive >= PIANO_VOICES) return;
     const a = ctx(0.8), t = a.currentTime + 0.005;
+    // while the context wakes up its clock stands still: queue one note, never a chord of every key pressed meanwhile
+    if (a.state !== 'running' && pianoActive) return;
     const vel = (0.88 + Math.random() * 0.12) / (1 + pianoActive * 0.2); // a busy burst gets quieter, not louder
     if (kind === 'spaceDown') { // a low, round note under the melody
       pianoNote(a, PIANO_SCALE[pianoStep % 5] / 2, t, vel * 1.05, 0.55);

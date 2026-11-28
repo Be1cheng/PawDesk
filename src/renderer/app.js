@@ -87,9 +87,13 @@
   function nextSnackAt(id, count) {
     do ms.snackNext += SNACK_EVERY * dayJitter(id, 100 + ++ms.snackK); while (ms.snackNext <= count);
   }
-  function syncDayKeys(count, late = false) {
+  function syncDayKeys(count, late = false, dayId = null) {
     if (!Number.isFinite(count) || count < 0) return;
-    const d = new Date(), id = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    // the count's own day from main: a packet built just before midnight must not seed the new day
+    const d = new Date();
+    const id = typeof dayId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dayId) ? +dayId.replace(/-/g, '')
+      : d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    if (ms.id && id < ms.id) return; // yesterday's count arriving late
     const newDay = id !== ms.id;
     if (!newDay && late && count <= ms.keys) return; // a late settings reply must not turn the count back
     const reset = newDay || count < ms.keys;
@@ -107,7 +111,18 @@
   }
   // The snack waits for a natural pause: typing stopped a moment ago and was not fast, the cat is not covering its eyes,
   // and nothing else is going on. Checked once per frame, and only while a snack is due.
+  // A lost key-up must not stick. Main drops key repeats, so a modifier held while thinking gets a longer grace.
+  function pruneHeld(t) {
+    for (const [n, t0] of heldKeys) if (t - t0 > (KB.MODIFIER_NAMES[n] ? 30 : 4)) heldKeys.delete(n);
+  }
+  function prunePrivate(t) {
+    while (privatePresses.length && t - privatePresses[0].t > 6) {
+      const press = privatePresses.shift(), holders = capHolders[press.name];
+      if (holders) { holders.delete(press); if (!holders.size) capUp(press.name); }
+    }
+  }
   function snackBusy(tn) {
+    pruneHeld(tn); prunePrivate(tn);
     if (hidden || settings.paused || st.held || st.sleeping || fishCatch || popupOpen || pointerDown || secondaryPointer !== null ||
         privateInput || coverPhase > 0 || st.coverBlink > 0 || st.shyNod || st.shyV || fadeAmt > 0.01 || fadeTarget ||
         huntPhase || yawnT >= 0 || heldKeys.size || privatePresses.length || tn - HAND.t0 < HAND.dur || mouseInUse(tn) ||
@@ -507,12 +522,13 @@
       } else {
         name = privateKeys[privAlt++ % privateKeys.length];
       }
-      privatePress = { name, soft }; // distinct holder even when another press uses the same cap
+      prunePrivate(t);
+      privatePress = { name, soft, t }; // distinct holder even when another press uses the same cap
       privatePresses.push(privatePress);
     }
     // Only a held modifier (Shift / Ctrl / Alt / Win) makes a combo like "Ctrl+C". Two letters never do:
     // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
-    for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
+    pruneHeld(t);
     const hasCtrl = heldKeys.has('Ctrl') || heldKeys.has('CtrlRight');
     const ctrlOnly = !privatePress && hasCtrl && !heldKeys.has('Alt') && !heldKeys.has('AltRight') &&
       !heldKeys.has('Meta') && !heldKeys.has('MetaRight') && !heldKeys.has('Shift') && !heldKeys.has('ShiftRight');
@@ -638,7 +654,7 @@
         }
         ctrlKeyPending = false;
         if (typeof e.kpm === 'number') kpm = e.kpm;
-        if (typeof e.day === 'number') syncDayKeys(e.day);
+        if (typeof e.day === 'number') syncDayKeys(e.day, false, e.dayId);
         if (!e.pending) pressKey(e.name, false, !!e.soft);
         break;
       case 'ku':
@@ -795,7 +811,7 @@
     if (s.privacy === true && !settings.privacy) fx.clearKeycaps();
     const opacityChanged = s.opacity !== undefined && s.opacity !== settings.opacity;
     settings = { ...settings, ...s };
-    if (s.dayKeys !== undefined) syncDayKeys(s.dayKeys, true);
+    if (s.dayKeys !== undefined) syncDayKeys(s.dayKeys, true, s.dayId);
     if (!wasCovering && covering()) clearTyping();
     if (!visualOnly) {
       st.showMouse = settings.showMouse;

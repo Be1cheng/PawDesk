@@ -629,7 +629,7 @@ const inputHandlers = {
     if (soft) softDown.add(e.keycode);
     const packet = { t: 'kd', name: mask || soft ? 'Hidden' : name };
     if (soft) packet.soft = true;
-    if (mask !== 'private') { packet.kpm = stats.key(now); packet.day = stats.today().keys; } // a count only, for the quiet milestones
+    if (mask !== 'private') { packet.kpm = stats.key(now); packet.day = stats.data.days[stats.todayKey].keys; packet.dayId = stats.todayKey; } // a count only, for the quiet milestones
     if (mask === 'pending') packet.pending = true;
     send('input', packet);
   },
@@ -743,6 +743,7 @@ function petSettings() {
   return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'paused',
     'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'keySound', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity'),
     dayKeys: stats ? stats.today().keys : 0,
+    dayId: stats ? stats.todayKey : null,
     privacy: false, keycapStyle: settings.get('privacyMode') === 'stream' ? settings.get('streamStyle') : 'keys' };
 }
 
