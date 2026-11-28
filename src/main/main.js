@@ -483,6 +483,8 @@ function setAutoStart(openAtLogin) {
 
 let hookRunning = false;
 function clearCtrl() {
+  // a released Ctrl must not keep later letters looking like a shortcut in stream mode
+  for (const code of held.keys()) if (/^Ctrl(?:Right)?$/.test(keyNames[code] || '')) held.delete(code);
   if (!ctrlKeys.size) return;
   ctrlKeys.clear();
   if (settings.get('hoverFade') === 'peek') send('modifier', { ctrl: false });
@@ -1173,7 +1175,7 @@ function setMenuSetting({ key, value, preview }) {
       settings.set(key, value);
       // smart watches for password fields; stream never shows typed text, so it needs no detection
       inputPrivacy.configure(settings.get('privacyMode') === 'smart', false);
-      softDown.clear();
+      // keep softDown: a key held across the switch must still be released as 'Hidden'
       pushSettings();
       return;
     }
