@@ -4,6 +4,7 @@ const { Worker } = require('node:worker_threads');
 const { createFocusReader, sameFocus } = require('./privacy-worker');
 
 const TYPING = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Space|Backspace|Delete|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote)$/;
+const NATIVE_FRESH = 10000; // a native edit can still be switched to password style; recheck now and then
 const DEADLINE = 350, SETTLE = 120, CONFIRM = 200, SHARED_FRESH = 1000, HOLD = 1500;
 const BACKOFF = [1000, 3000, 10000], MAX_RETIRING = 3;
 const MODIFIER = /^(?:Shift|Ctrl|Alt|Meta)(?:Right)?$|^CapsLock$/;
@@ -111,11 +112,11 @@ function createInputPrivacy(onChange, log) {
         return;
       }
       verdict = 'public';
-      freshUntil = now + (native ? Infinity : reason === 'nontext' ? nontextFresh : SHARED_FRESH);
+      freshUntil = now + (native ? NATIVE_FRESH : reason === 'nontext' ? nontextFresh : SHARED_FRESH);
       nontextFresh = reason === 'nontext' ? Math.min(nontextFresh * 2, 16000) : SHARED_FRESH;
     } else {
       verdict = 'private';
-      freshUntil = now + (native ? Infinity : SHARED_FRESH);
+      freshUntil = now + (native ? NATIVE_FRESH : SHARED_FRESH);
       if (now - lastKey < 600) privateKey(now);
     }
     confirming = false;

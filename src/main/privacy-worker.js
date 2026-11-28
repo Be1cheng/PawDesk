@@ -14,10 +14,13 @@ const PRIVATE_TITLE = /密码|验证码|支付|收银台|网上银行|\b(?:passw
 const PRIVATE_FIELD = /密码|账号|帐号|用户名|验证码|校验码|动态码|身份证|银行卡|卡号|支付|\b(?:password|passwd|pwd|account|user ?(?:name|id)|login id|pin(?: ?code)?|passcode|(?:verification|security|auth|sms) code|one time code|otp|2fa|totp|mfa|card ?number|(?:credit|debit) card|cvv|cvc|ssn|iban)\b/i;
 const CONTACT = /手机|邮箱|\b(?:e ?mail|phone|mobile)\b/i;
 const SEARCH = /search|搜索|find|filter|query/i;
+// strong words count even inside identifiers such as userPassword1 or txtPwd
+const STRONG_FIELD = /password|passwd|passcode|pwd|密码/i;
 const SHARED_HOST = /^(?:Chrome_|Mozilla|HwndWrapper|ApplicationFrame|Windows\.UI\.|Microsoft\.UI\.|WindowsForms\d+\.Window\.)/i;
 
 function tokens(text) {
   return text.replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([a-z])(\d)/gi, '$1 $2').replace(/(\d)([a-z])/gi, '$1 $2')
     .replace(/[\s_\p{P}]+/gu, ' ').trim();
 }
 
@@ -155,12 +158,15 @@ function createClassifier() {
       if (value[0] !== 50004 && value[0] !== 50003) {
         lastNative = false;
         // Virtual controls in a browser or XAML window can change without a new focus HWND.
+        // a payment / password window stays private even when its fields are custom drawn
+        if (!CODE_EDITORS.has(exe) && PRIVATE_TITLE.test(tokens(title))) return 'title';
         if (SHARED_HOST.test(cls)) return 'public';
         if (expected.focus !== expected.hwnd && SHARED_HOST.test(getText(className, expected.hwnd))) return 'public';
         return 'nontext';
       }
       const fields = [fieldText(fieldName, element[0]), fieldText(automationId, element[0]), tokens(cls)];
-      if (fields.some(field => PRIVATE_FIELD.test(field))) return 'keyword';
+      if (fields.some(field => PRIVATE_FIELD.test(field) || STRONG_FIELD.test(field.replace(/\s+/g, '')))) return 'keyword';
+      if (!CODE_EDITORS.has(exe) && PRIVATE_TITLE.test(tokens(title))) return 'title'; // even on a search box
       if (!fields.some(field => SEARCH.test(field))) {
         const caption = CODE_EDITORS.has(exe) ? '' : tokens(title);
         if (fields.some(field => CONTACT.test(field))) {
