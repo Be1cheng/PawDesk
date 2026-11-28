@@ -485,9 +485,10 @@ h1 {
 }
 
 .settings {
-  margin-top: 8px;
-  padding: 9px 7px 4px;
+  margin-top: 6px;
+  padding: 7px 7px 3px;
 }
+.more-card { padding: 2px 7px; }
 
 .settings > .section-heading { margin: 0 4px 3px; }
 
@@ -511,7 +512,7 @@ h1 {
 
 .switch-row {
   display: grid;
-  min-height: 44px;
+  min-height: 32px;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   align-content: center;
@@ -527,6 +528,7 @@ h1 {
 .switch-row:hover, .switch-row:has(:focus-visible), .disclosure:hover { background: var(--hover); }
 
 .switch-hint {
+  display: none; /* a label says what a switch is; the longer note is a hover tooltip on the row */
   grid-column: 1;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--muted);
@@ -534,15 +536,6 @@ h1 {
   font-weight: 400;
   line-height: 16px;
 }
-
-:lang(en) .switch-hint {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-}
-
-#auto-privacy-hint { display: block; white-space: normal; }
 
 .switch-row input {
   position: relative;
@@ -578,10 +571,7 @@ h1 {
 
 .switch-row input:checked::before { transform: translateX(15px); }
 
-.more-settings {
-  margin-top: 1px;
-  border-top: 1px solid #f0e3da;
-}
+.more-settings { margin: 0; }
 
 .disclosure {
   display: flex;
@@ -765,4 +755,3 @@ h1 {
 .update-pill[hidden] { display: none; }
 
 /* the privacy mode explains itself under the picker: let it wrap instead of cutting off */
-#privacy-mode-hint { white-space: normal; overflow: visible; padding-inline: 2px; }

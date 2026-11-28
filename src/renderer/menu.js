@@ -64,6 +64,13 @@
     themeGrid.append(button);
   }
 
+  // the short label says what a row is; its longer note shows only as a hover tooltip
+  function syncHintTitles() {
+    for (const hint of document.querySelectorAll('.switch-hint')) {
+      const row = hint.closest('.switch-row, .fade-row');
+      if (row) row.title = hint.textContent;
+    }
+  }
   function localize() {
     const s = PawI18n.t(lang);
     const locale = lang === 'en' ? 'en' : 'zh-CN';
@@ -89,6 +96,7 @@
     renderRange(opacity);
     renderRange(volume);
     renderUpdate();
+    syncHintTitles();
   }
 
   function renderRange(input) {
@@ -219,6 +227,7 @@
     streamStyleRow.hidden = mode !== 'stream';
     privacyModeHint.dataset.i18n = PRIVACY_HINTS[mode] || PRIVACY_HINTS.smart; // localize() re-reads it on language changes
     privacyModeHint.textContent = PawI18n.t(lang)[privacyModeHint.dataset.i18n];
+    syncHintTitles();
   }
   function selectStreamStyle(style) {
     for (const button of streamStyles) button.setAttribute('aria-pressed', button.dataset.streamStyle === style);
@@ -264,6 +273,7 @@
     if (!u) return;
     updateHint.textContent = !u.supported ? s.checkUpdatesDevHint :
       u.portable ? s.checkUpdatesPortableHint : s.checkUpdatesInstalledHint;
+    syncHintTitles();
     updateVersion.textContent = s.updateVersion(u.current);
     const st = s.updateStatus[u.status];
     updateStatus.textContent = typeof st === 'function' ? st(u.version, u.percent) : (st || '');

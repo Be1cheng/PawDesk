@@ -133,8 +133,8 @@
           </div>
         </section>
 
-        <section class="inset-card settings" aria-labelledby="settings-title">
-          <h2 class="section-heading" id="settings-title" data-i18n="menuPetSettings"></h2>
+        <section class="inset-card settings" aria-labelledby="display-title">
+          <h2 class="section-heading" id="display-title" data-i18n="menuDisplay"></h2>
           <div class="fade-row">
             <span id="hover-fade-label" data-i18n="hoverFade"></span>
             <div class="fade-picker" role="group" aria-labelledby="hover-fade-label">
@@ -155,8 +155,21 @@
             <input type="checkbox" role="switch" data-setting="showKeycaps" aria-labelledby="keycaps-label" aria-describedby="keycaps-hint" />
             <span class="switch-hint" id="keycaps-hint" data-i18n="showKeycapsHint"></span>
           </label>
+          <label class="switch-row">
+            <span id="mouse-label" data-i18n="showMouse"></span>
+            <input type="checkbox" role="switch" data-setting="showMouse" aria-labelledby="mouse-label" aria-describedby="mouse-hint" />
+            <span class="switch-hint" id="mouse-hint" data-i18n="showMouseHint"></span>
+          </label>
+          <label class="switch-row">
+            <span id="pop-label" data-i18n="menuPopMode"></span>
+            <input type="checkbox" role="switch" data-setting="popMode" aria-labelledby="pop-label" aria-describedby="pop-hint" />
+            <span class="switch-hint" id="pop-hint" data-i18n="popModeHint"></span>
+          </label>
+        </section>
+
+        <section class="inset-card settings" aria-labelledby="privacy-mode-label">
+          <h2 class="section-heading" id="privacy-mode-label" data-i18n="privacyMode"></h2>
           <div class="fade-row" id="privacy-mode-row">
-            <span id="privacy-mode-label" data-i18n="privacyMode"></span>
             <div class="fade-picker" role="group" aria-labelledby="privacy-mode-label">
               <button type="button" data-privacy-mode="off" data-i18n="privacyOff" aria-pressed="false"></button>
               <button type="button" data-privacy-mode="smart" data-i18n="privacySmart" aria-pressed="false"></button>
@@ -171,16 +184,10 @@
               <button type="button" data-stream-style="meow" data-i18n="keycapStyleMeow" aria-pressed="false"></button>
             </div>
           </div>
-          <label class="switch-row">
-            <span id="mouse-label" data-i18n="showMouse"></span>
-            <input type="checkbox" role="switch" data-setting="showMouse" aria-labelledby="mouse-label" aria-describedby="mouse-hint" />
-            <span class="switch-hint" id="mouse-hint" data-i18n="showMouseHint"></span>
-          </label>
-          <label class="switch-row">
-            <span id="pop-label" data-i18n="menuPopMode"></span>
-            <input type="checkbox" role="switch" data-setting="popMode" aria-labelledby="pop-label" aria-describedby="pop-hint" />
-            <span class="switch-hint" id="pop-hint" data-i18n="popModeHint"></span>
-          </label>
+        </section>
+
+        <section class="inset-card settings" aria-labelledby="sound-title">
+          <h2 class="section-heading" id="sound-title" data-i18n="menuSound"></h2>
           <label class="switch-row">
             <span id="meow-label" data-i18n="soundMeow"></span>
             <input type="checkbox" role="switch" data-setting="soundMeow" aria-labelledby="meow-label" aria-describedby="meow-hint" />
@@ -198,6 +205,9 @@
               <button type="button" data-key-sound="piano" data-i18n="keySoundPiano" aria-pressed="false"></button>
             </div>
           </div>
+        </section>
+
+        <section class="inset-card settings more-card">
           <div class="more-settings">
             <button class="disclosure" type="button" aria-expanded="false" aria-controls="more-content">
               <span data-i18n="menuMore"></span>

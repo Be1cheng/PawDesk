@@ -6,7 +6,7 @@
   const W = 420, H = 396; // extra headroom above the cat for the petting hand, hearts and Z's
   // keyboard as a perspective quad in front of the cat (top edge farther away -> narrower)
   // the keyboard sits under the cat's left paw side; the mouse is on the cat's right (the viewer's left)
-  const KQ = { tl: { x: 152, y: 320 }, tr: { x: 316, y: 320 }, br: { x: 330, y: 382 }, bl: { x: 138, y: 382 } };
+  const KQ = { tl: { x: 152, y: 322 }, tr: { x: 316, y: 322 }, br: { x: 330, y: 370 }, bl: { x: 138, y: 370 } };
   const KB_DEPTH = 9;
   const MOUSE = { x: 104, y: 348 }; // right under the cat's right paw: it can rest there naturally
   const CX = 216; // the cat sits between the mouse and the keyboard, a little toward the keyboard
