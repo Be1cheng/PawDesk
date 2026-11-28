@@ -60,7 +60,7 @@
   }
 
   function createKeyVoices(a) {
-    const bus = a.createGain(); bus.gain.value = 0.5; bus.connect(master);
+    const bus = a.createGain(); bus.gain.value = 0.75; bus.connect(master);
     return Array.from({ length: 8 }, () => {
       const gain = a.createGain(); gain.connect(bus);
       return gain;
@@ -164,7 +164,7 @@
     const drift = 1 + (Math.random() - 0.5) * 0.006; // a few cents of life
     o.frequency.value = freq * drift; o2.frequency.value = freq * 2 * drift;
     g2.gain.value = 0.26; // a soft second partial: warm and a little wooden
-    const peak = 0.14 * vel;
+    const peak = 0.21 * vel;
     // short attack and a release that ends exactly at silence: no clicks, no pops
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(peak, t + 0.012);
