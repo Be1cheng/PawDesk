@@ -11,7 +11,7 @@ const PRIVATE_PROCESSES = new Set(['1password', 'bitwarden', 'keepass', 'keepass
 const CODE_EDITORS = new Set(['code', 'cursor', 'devenv', 'idea64', 'pycharm64', 'webstorm64', 'sublime_text', 'notepad++']);
 const LOGIN = /登录|登陆|注册(?!表)|\b(?:sign ?in|log ?in|sign ?up|register)\b/i;
 const PRIVATE_TITLE = /密码|验证码|支付|收银台|网上银行|\b(?:password|checkout|payment|online banking)\b/i;
-const PRIVATE_FIELD = /密码|账号|帐号|用户名|验证码|校验码|动态码|身份证|银行卡|卡号|支付|\b(?:password|passwd|pwd|account|user ?(?:name|id)|login id|pin(?: ?code)?|passcode|(?:verification|security|auth|sms) code|one time code|otp|2fa|totp|mfa|card ?number|(?:credit|debit) card|cvv|cvc|ssn|iban)\b/i;
+const PRIVATE_FIELD = /密码|账号|帐号|用户名|验证码|校验码|动态码|身份证|银行卡|卡号|支付|\b(?:password|passwd|pwd|account|user ?(?:name|id)|login id|pin(?: ?code)?|passcode|(?:verification|security|auth|sms) code|one time code|otp|2 ?fa|totp|mfa|card ?number|(?:credit|debit) card|cvv|cvc|ssn|iban)\b/i;
 const CONTACT = /手机|邮箱|\b(?:e ?mail|phone|mobile)\b/i;
 const SEARCH = /search|搜索|find|filter|query/i;
 // strong words count even inside identifiers such as userPassword1 or txtPwd

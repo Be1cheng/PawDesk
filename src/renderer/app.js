@@ -26,7 +26,7 @@
     dilate: 0.2, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
     tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, peek: 0, bob: 0, spin: 0, spinPhase: 0,
     jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
-    coverLift: 0, coverBlink: 0, coverPose: null, coverSettle: 0, shyNod: 0, shyV: 0,
+    coverLift: 0, coverBlink: 0, coverPose: null, coverDrift: 0, coverSettle: 0, shyNod: 0, shyV: 0,
     paws: [mkPaw(S.keyPoint(0.36, 0.2)), mkPaw(S.keyPoint(0.55, 0.2))],
     mouse: { ox: 0, oy: 0, l: 0, r: 0, wheel: 0, x: S.MOUSE.x, y: S.MOUSE.y, gripped: false },
     hand: { ox: 0, oy: 0 }, // where the cat WANTS to move the mouse (from the real cursor's motion)
@@ -855,34 +855,43 @@
   const ease = (u) => 1 - (1 - u) * (1 - u);
   const GROOM_DURATION = 2.8;
 
-  const LIFT_END = 0.13, MID_END = LIFT_END + 0.11, COVER_END = MID_END + 0.12;
+  const LIFT_END = 0.08, POSE_STEP = 4 / 60, COVER_START = LIFT_END + 3 * POSE_STEP;
+  const COVER_END = COVER_START + 0.12, PEEK_TIME = 0.30;
+  const liftPoses = ['lift1', 'mid', 'lift3'];
   function updateCover(dt, t, available) {
     // Focus can change between idle frames. Only count time spent on this side of the switch.
-    dt = Math.min(dt, t - coverChangedAt);
+    dt = Math.max(0, Math.min(dt, t - coverChangedAt));
     const up = covering() && available;
     if (!available || settings.privacy) {
       coverPhase = st.coverBlink = st.shyNod = st.shyV = 0;
     } else if (up) {
       coverPhase = Math.min(COVER_END, coverPhase + dt);
+    } else if (coverPhase > COVER_START) {
+      // The covered cat can be idling. Give the first cheek drawing a full interval from this paint.
+      coverPhase = COVER_START;
     } else {
-      // Leave cover through the chin drawing, even if focus changes halfway through a peek.
-      const midLeft = Math.max(0, Math.min(coverPhase, MID_END) - LIFT_END);
-      const lowering = Math.max(0, dt - midLeft);
-      coverPhase = Math.max(0, Math.min(coverPhase, MID_END) - Math.min(dt, midLeft) - lowering * LIFT_END / 0.15);
-      if (!coverPhase) st.coverBlink = Math.max(0, st.coverBlink - dt / 0.10);
+      const from = coverPhase;
+      coverPhase = Math.max(0, from - dt);
+      if (dt > from) st.coverBlink = Math.max(0, st.coverBlink - (dt - from) / 0.10);
     }
     const lift = Math.min(1, coverPhase / LIFT_END);
-    st.coverLift = lift * lift * (3 - 2 * lift);
-    if (up) st.coverBlink = Math.max(st.coverBlink, st.coverLift);
-    st.coverPose = coverPhase < LIFT_END ? null : coverPhase < MID_END ? 'mid' : 'cover';
-    const settle = S.clamp((coverPhase - MID_END) / (COVER_END - MID_END), 0, 1);
-    st.coverSettle = Math.sin(settle * Math.PI) ** 2;
+    st.coverLift = lift * lift;
+    if (up) st.coverBlink = Math.max(st.coverBlink, st.coverLift * 0.5);
+    else if (coverPhase > 0 && lift < 1) st.coverBlink = Math.max(st.coverBlink, 1 - lift);
+    const rise = Math.min(1, coverPhase / COVER_START);
+    st.coverDrift = 1.6 * rise * rise * (3 - 2 * rise);
+    // Include the boundary in the next drawing in either direction, within the vsync clock's precision.
+    const poseTime = coverPhase + (up ? 0.0001 : -0.0001);
+    st.coverPose = poseTime < LIFT_END ? null : poseTime >= COVER_START ? 'cover'
+      : liftPoses[Math.floor((poseTime - LIFT_END) / POSE_STEP)];
+    const settle = S.clamp((coverPhase - COVER_START) / (COVER_END - COVER_START), 0, 1);
+    st.coverSettle = Math.sin(ease(settle) * Math.PI) ** 2;
 
     if (coverPhase < COVER_END) nextCoverPeek = Infinity;
     else if (nextCoverPeek === Infinity) nextCoverPeek = t + 4;
     else if (t >= nextCoverPeek) {
-      if (t - nextCoverPeek < 0.35) st.coverPose = 'mid';
-      else nextCoverPeek = t + rnd(6, 9) - 0.35;
+      if (t - nextCoverPeek < PEEK_TIME) st.coverPose = 'lift3';
+      else nextCoverPeek = t + rnd(6, 9) - PEEK_TIME;
     }
     if (st.shyV || st.shyNod) {
       spring(st, 'shyNod', 'shyV', 0, 240, 24, dt);
@@ -945,7 +954,7 @@
     return weekday >= 1 && weekday <= 5 && hour >= 9 && hour < 18;
   }
 
-  function update(dt) {
+  function update(dt, frameTime = now()) {
     const t = (st.t += dt);
     const tn = now();
     const idle = tn - lastInput;
@@ -1135,7 +1144,7 @@
     st.yawning = yawnT >= 0;
     updateFish(dt, tn);
     if (privateInput || coverPhase || st.coverBlink || st.shyNod || st.shyV) {
-      updateCover(dt, tn, !(st.held || loafing || sleeping || fishCatch || st.chewing || stretching ||
+      updateCover(dt, frameTime, !(st.held || loafing || sleeping || fishCatch || st.chewing || stretching ||
         grooming || moyu || huntPhase || on('wiggle') || on('wave') || on('happy') || st.squish || st.meowing ||
         st.yawning || on('hiss') || on('blep') || on('surprise') || st.dizzy || st.popping ||
         on('tongue') || on('slowBlink') || on('huh') || on('shock')));
@@ -1348,25 +1357,29 @@
     }
   });
 
+  function coverMoving(t) {
+    // Wake one idle interval before a peek, then paint every vsync through its return to cover.
+    return t - coverChangedAt < LIFT_END || coverPhase > 0 && coverPhase < COVER_END ||
+      !coverPhase && st.coverBlink > 0 || t >= nextCoverPeek - 1 / 24;
+  }
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const coverMoving = coverPhase > 0 && coverPhase < COVER_END || !coverPhase && st.coverBlink > 0;
-    const action = coverMoving || fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastPawT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+    const action = coverMoving(t) || fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastPawT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
       || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
     const lively = t - cursor.moved < 1.2 || !covering() && t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
   }
 
-  function frame() {
+  function frame(timestamp) {
     frameId = null;
     if (hidden) return;
-    const t = now();
+    const t = Math.max(lastDraw, timestamp / 1000);
     let interval = frameInterval(t);
-    if (forceFrame || t - lastDraw >= interval - 0.003) {
+    if (forceFrame || coverMoving(t) || t - lastDraw >= interval - 0.003) {
       forceFrame = false;
       const dt = Math.min(0.1, t - lastDraw); lastDraw = t;
-      try { update(dt); render(); } catch (err) { if (!frame.warned) { frame.warned = true; console.error('[frame]', err); } }
+      try { update(dt, t); render(); } catch (err) { if (!frame.warned) { frame.warned = true; console.error('[frame]', err); } }
       interval = frameInterval(t);
     }
     if (hidden || frameId !== null || loopTimer !== null) return; // an input during the frame already queued the next one

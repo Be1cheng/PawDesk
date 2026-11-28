@@ -49,7 +49,7 @@
     const lean = (st.lean || 0) + (st.sway || 0) + (st.coverPose ? st.shyNod * 0.006 : 0);
     const dx = (st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5;
     const peek = st.peek || 0;
-    const dy = (st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9;
+    const dy = (st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9 - (st.coverDrift || 0);
     const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05 + settle * 0.012;
     // The ears are part of the body art. Compress from the seat so the tips settle more than the eyes.
     const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014 - settle * 0.03;
@@ -327,9 +327,9 @@
     let aim = Math.atan2(dy, dx) - Math.PI / 2;              // 0 = straight down
     const tuck = st.coverLift || 0;
     if (tuck) { // lift briefly towards the chest, with the toes hanging loosely below the wrist
-      Sh.y -= 21 * tuck;
+      Sh.y -= 12 * tuck;
       aim = S.lerp(aim, side === 'l' ? 0.28 : -0.28, tuck);
-      len = S.lerp(len, legLen * 0.53, tuck);
+      len = S.lerp(len, legLen * 0.75, tuck);
     }
     const lift = Math.max(tuck, Math.max(0, Math.min(1, (paw.z || 0) / 14)));
     const pr = (paw.press || 0) * (1 - tuck);

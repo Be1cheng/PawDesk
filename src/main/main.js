@@ -112,7 +112,9 @@ const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send
 const inputPrivacy = createInputPrivacy(on => {
   if (on) clearCtrl(); // release a previously published modifier before masking
   if (privacyReady) send('private-input', { on });
-}, !app.isPackaged && process.env.PAWDESK_PRIVACY_LOG === '1' ? reason => console.log('[privacy]', reason) : null);
+}, !app.isPackaged && process.env.PAWDESK_PRIVACY_LOG === '1'
+  ? (reason, trigger, ms) => console.log('[privacy]', trigger, reason, ms + ' ms') : null,
+  () => hookRunning && win?.isVisible() && !settings.get('paused'));
 
 /* ---------------------------------------------------------------- window */
 
@@ -496,9 +498,20 @@ function clearMouseButtons() {
   send('pointer-held', false);
 }
 
-function trackButton(button, down) {
+let pressedPet = false;
+function trackButton(button, down, event) {
   if (!Number.isInteger(button) || button < 1 || button > 5) return false;
-  inputPrivacy.invalidate();
+  let check = false;
+  if (button === 1 && hookRunning && settings.get('autoPrivacy')) {
+    let overPet = !!drag;
+    if (!overPet && winBounds && ignoring !== true) {
+      const p = hookPoint(event), b = winBounds;
+      overPet = p.x >= b.x && p.y >= b.y && p.x < b.x + b.width && p.y < b.y + b.height;
+    }
+    if (down) pressedPet = overPet;
+    else check = !pressedPet && !overPet;
+  }
+  if (check) inputPrivacy.proactive('click'); else inputPrivacy.invalidate();
   const held = mouseButtons.size > 0;
   if (down) mouseButtons.add(button);
   else mouseButtons.delete(button);
@@ -604,7 +617,7 @@ const inputHandlers = {
     send('input', packet);
   },
   md(e) {
-    const tracked = trackButton(e.button, true);
+    const tracked = trackButton(e.button, true, e);
     reconcileCtrl(e);
     if (!tracked) return;
     closePopupsOnClick(e);
@@ -612,9 +625,9 @@ const inputHandlers = {
     send('input', { t: 'md', b: e.button });
   },
   mu(e) {
-    if (drag && e.button === 1) endDrag();
     reconcileCtrl(e);
-    trackButton(e.button, false);
+    trackButton(e.button, false, e);
+    if (drag && e.button === 1) endDrag();
   },
   mm: reconcileCtrl,
   wh(e) {
@@ -902,13 +915,15 @@ function keepPopupOnScreen(panel) {
   }
 }
 
-function closePopupsOnClick(e) {
-  if (!menuOpen && !trayWin?.isVisible()) return;
-  const now = Date.now();
+function hookPoint(e) {
+  if (e?.x == null) return screen.getCursorScreenPoint();
   const point = { x: e.x, y: e.y };
   // Hook coordinates are physical on Windows and X11; popup bounds are in DIP.
-  const p = e.x == null ? screen.getCursorScreenPoint() :
-    process.platform === 'darwin' ? point : screen.screenToDipPoint(point);
+  return process.platform === 'darwin' ? point : screen.screenToDipPoint(point);
+}
+function closePopupsOnClick(e) {
+  if (!menuOpen && !trayWin?.isVisible()) return;
+  const now = Date.now(), p = hookPoint(e);
   function outside(panel, openedAt) {
     if (e.button === 2 && now - openedAt < 250) return false; // the opening click can arrive late
     const b = panel.getBounds();

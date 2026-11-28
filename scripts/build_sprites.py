@@ -3,7 +3,7 @@
 Source art (1024x1024 RGBA, transparent background) lives in art/<cat>/:
   base.png    - the full cat, front paws resting at the bottom
   nolegs.png  - same image with the front legs painted out (body layer)
-  cover.png / cover_mid.png - painted upper-body poses
+  cover*.png  - painted upper-body poses
   <face>.png  - edits of base.png with a different expression (blink, happy, sleep, hiss, shock)
 
 Output, in assets/cats/<cat>/:
@@ -212,12 +212,13 @@ def main(cat):
         # Trace the clear gap beside the right elbow separately: feathering here would pick up tail fur.
         silhouette = Image.new('L', base.size, 0)
         ImageDraw.Draw(silhouette).polygon([(0, 0), (w, 0), *map(tuple, poses['tailEdge']), (poses['tailEdge'][-1][0], h), (0, h)], fill=255)
-        chest = feather_mask(base.size, {'type': 'poly', 'points': [(0, 0), (w, 0), *reversed(poses['chestEdge'])]}, poses['feather'])
         rig['tailEdge'] = poses['tailEdge']
         rig['poseBodyFrom'] = poses['bodyFrom']
         rig['poses'] = []
         for name, filename in poses['images'].items():
             img, off = align(load(src / filename), base)
+            edge = poses.get('chestEdges', {}).get(name, poses['chestEdge'])
+            chest = feather_mask(base.size, {'type': 'poly', 'points': [(0, 0), (w, 0), *reversed(edge)]}, poses['feather'])
             cut = apply_mask(apply_mask(img, silhouette), chest)
             box = cut.getbbox()
             cut = cut.crop(box)

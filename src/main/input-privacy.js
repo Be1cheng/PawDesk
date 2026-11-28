@@ -6,6 +6,7 @@ const { createFocusReader, sameFocus } = require('./privacy-worker');
 const TYPING = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Space|Backspace|Delete|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote)$/;
 const NATIVE_FRESH = 10000; // a native edit can still be switched to password style; recheck now and then
 const DEADLINE = 350, SETTLE = 120, CONFIRM = 200, SHARED_FRESH = 1000, HOLD = 1500;
+const PROACTIVE_INTERVAL = 500, COVER_FOCUS_INTERVAL = 200;
 const BACKOFF = [1000, 3000, 10000], MAX_RETIRING = 3;
 const MODIFIER = /^(?:Shift|Ctrl|Alt|Meta)(?:Right)?$|^CapsLock$/;
 
@@ -18,50 +19,100 @@ function startWorker(sticky) {
   return new Worker(require('node:fs').readFileSync(file, 'utf8'), { eval: true, workerData: { moduleDir: unpacked, sticky } });
 }
 
-function createInputPrivacy(onChange, log) {
+function nativePasswordReader() {
+  const user = require('koffi').load(require('./rawinput-control').systemDll('user32.dll'));
+  const style = user.func('int32_t GetWindowLongW(intptr_t hwnd, int index)');
+  const className = user.func('int GetClassNameW(intptr_t hwnd, void *name, int size)');
+  const name = Buffer.alloc(512);
+  return hwnd => {
+    if (!(style(hwnd, -16) & 0x20)) return false; // GWL_STYLE, ES_PASSWORD
+    const count = className(hwnd, name, 256);
+    return /^(?:Edit$|RichEdit\d*[AW]?$|WindowsForms\d+\.(?:Edit|RichEdit)\.)/i.test(name.toString('utf16le', 0, count * 2));
+  };
+}
+
+function createInputPrivacy(onChange, log, canCheck = () => true) {
   let automatic = false, manual = false, closed = false, on = false;
-  let readFocus, focus, worker, pending, watchdog, checkTimer, holdTimer;
+  let readFocus, readPassword, focus, worker, pending, watchdog, checkTimer, coverTimer;
   let epoch = 0, serial = 0, checkAt = 0, freshUntil = 0, holdUntil = 0, lastKey = -Infinity;
-  let verdict = 'pending', confirming = false, wanted = false, nontextFresh = SHARED_FRESH;
+  let verdict = 'pending', confirming = false, wanted, nontextFresh = SHARED_FRESH;
+  let lastResult, lastProactive = -Infinity, coverUntil = 0;
   let sticky = [], blockedFocus, crashes = 0, spawnAt = 0;
   const retiring = new Set(), failures = new Map(), hiddenDown = new Map(), shortcuts = new Set();
 
   function publish(next) {
     if (next !== on) { on = next; onChange(on); }
   }
-  function endHold() {
-    const left = holdUntil - performance.now();
-    if (left > 0) { holdTimer = setTimeout(endHold, Math.ceil(left)); return; }
-    holdTimer = null;
+  function currentFocus() {
+    try { readFocus ??= createFocusReader(); return readFocus(); }
+    catch (_) { return null; }
+  }
+  function hasPasswordStyle(f) {
+    try { readPassword ??= nativePasswordReader(); return readPassword(f.focus); }
+    catch (_) { readPassword = () => false; return false; }
+  }
+  function clearCover() {
+    clearTimeout(coverTimer);
+    coverTimer = null;
+    coverUntil = holdUntil = 0;
     publish(false);
+  }
+  function updateCover() {
+    const left = Math.max(holdUntil, coverUntil) - performance.now();
+    if (left <= 0) { clearCover(); return; }
+    publish(true);
+    if (!coverTimer) coverTimer = setTimeout(() => {
+      coverTimer = null;
+      // Only sample Win32 focus while covered. No idle UI Automation queries.
+      if (observeFocus(currentFocus()) && !wanted) checkAt = performance.now() + SETTLE;
+      updateCover();
+    }, Math.min(COVER_FOCUS_INTERVAL, Math.ceil(left)));
   }
   function privateKey(now) {
     holdUntil = now + HOLD;
-    if (!holdTimer) holdTimer = setTimeout(endHold, HOLD);
-    publish(true);
+    updateCover();
   }
-  function invalidate() {
+  function privateResult(now, until) {
+    verdict = 'private';
+    confirming = false;
+    coverUntil = freshUntil = until;
+    if (now - lastKey < 600) holdUntil = Math.max(holdUntil, lastKey + HOLD);
+    updateCover();
+  }
+  function forgetVerdict() {
     epoch++;
-    clearTimeout(checkTimer);
-    checkTimer = null;
-    wanted = confirming = false;
+    lastKey = -Infinity;
+    confirming = false;
     verdict = 'pending';
     freshUntil = 0;
     nontextFresh = SHARED_FRESH;
+  }
+  function invalidate() {
+    forgetVerdict();
+    clearTimeout(checkTimer);
+    checkTimer = wanted = null;
     checkAt = performance.now() + SETTLE;
   }
+  function observeFocus(next) {
+    if (sameFocus(focus, next)) return false;
+    if (on && (!next || focus?.hwnd !== next.hwnd || focus?.pid !== next.pid)) clearCover();
+    forgetVerdict();
+    lastResult = null;
+    focus = next;
+    if (focus && !sameFocus(focus, blockedFocus)) blockedFocus = null;
+    return true;
+  }
   function focusKey(f) { return f.hwnd + ':' + f.pid + ':' + f.focus; }
-  function failed(f) {
-    const key = focusKey(f);
+  function failed(request) {
+    const key = focusKey(request.focus);
     const level = Math.min((failures.get(key)?.level ?? -1) + 1, BACKOFF.length - 1);
     failures.delete(key);
     if (failures.size >= 32) failures.delete(failures.keys().next().value);
     failures.set(key, { level, until: performance.now() + BACKOFF[level] });
-    if (sameFocus(focus, f)) {
-      verdict = 'pending';
-      freshUntil = 0;
-      confirming = false;
-      nontextFresh = SHARED_FRESH;
+    if (sameFocus(focus, request.focus) && !(request.passwordUntil && request.epoch === epoch)) {
+      forgetVerdict();
+      coverUntil = 0;
+      updateCover();
     }
   }
   function detach() {
@@ -79,11 +130,11 @@ function createInputPrivacy(onChange, log) {
     try { current.postMessage({ id: 0 }); } catch (_) { /* already exiting */ }
   }
   function timeout() {
-    const f = pending.focus;
-    failed(f);
+    const { focus: f, trigger, at } = pending;
+    failed(pending);
     if (sameFocus(focus, f)) blockedFocus = f;
     retire();
-    log?.('timeout');
+    log?.('timeout', trigger, Math.round(performance.now() - at));
     pump();
   }
   function crashed(started) {
@@ -98,15 +149,22 @@ function createInputPrivacy(onChange, log) {
     pending = null;
     clearTimeout(watchdog);
     if (windows) sticky = windows;
-    if (request.epoch !== epoch) { pump(); return; }
-    wanted = false;
-    log?.(reason);
-    if (reason === 'unknown') { failed(request.focus); return; }
+    log?.(reason, request.trigger, Math.round(now - request.at));
+    if (request.epoch !== epoch || (request.trigger !== 'key' && !canCheck())) { pump(); return; }
+    const next = currentFocus();
+    if (!sameFocus(request.focus, next)) { observeFocus(next); pump(); return; }
+    const demand = wanted || request;
+    wanted = null;
+    if (reason === 'unknown') { failed(request); return; }
     failures.delete(focusKey(request.focus));
     if (reason === 'public' || reason === 'nontext') {
+      if (request.passwordUntil && hasPasswordStyle(focus)) return;
       if (!native && !confirming) {
         verdict = 'pending';
-        confirming = wanted = true;
+        freshUntil = 0;
+        lastResult = null;
+        confirming = true;
+        wanted = { trigger: demand.trigger, at: demand.at };
         checkAt = now + CONFIRM;
         pump();
         return;
@@ -114,12 +172,14 @@ function createInputPrivacy(onChange, log) {
       verdict = 'public';
       freshUntil = now + (native ? NATIVE_FRESH : reason === 'nontext' ? nontextFresh : SHARED_FRESH);
       nontextFresh = reason === 'nontext' ? Math.min(nontextFresh * 2, 16000) : SHARED_FRESH;
+      coverUntil = 0;
+      updateCover();
     } else {
-      verdict = 'private';
-      freshUntil = now + (native ? NATIVE_FRESH : SHARED_FRESH);
-      if (now - lastKey < 600) privateKey(now);
+      const until = now + (native ? NATIVE_FRESH : SHARED_FRESH);
+      privateResult(now, Math.min(request.passwordUntil ?? Infinity, until));
     }
     confirming = false;
+    lastResult = { focus, until: freshUntil };
   }
   function getWorker() {
     if (worker) return worker;
@@ -135,34 +195,60 @@ function createInputPrivacy(onChange, log) {
     current.unref();
     return current;
   }
-  // Only typing asks for UIA. A burst before focus settles needs one delayed
-  // request, and a shared public result needs one independent confirmation.
+  // Coalesce input while focus settles. Typing can bypass the proactive rate limit.
   function pump() {
-    if (!wanted || closed || !automatic || manual || !focus || pending || checkTimer) return;
+    if (!wanted || closed || !automatic || manual || pending || checkTimer) return;
     const now = performance.now();
-    if (now < freshUntil || sameFocus(blockedFocus, focus) || now < spawnAt ||
-        now < (failures.get(focusKey(focus))?.until ?? 0) || retiring.size >= MAX_RETIRING) return;
-    if (now < checkAt) {
-      checkTimer = setTimeout(() => { checkTimer = null; pump(); }, Math.ceil(checkAt - now));
+    const proactive = wanted.trigger !== 'key';
+    if (proactive && !canCheck()) { wanted = null; return; }
+    const due = proactive ? Math.max(checkAt, lastProactive + PROACTIVE_INTERVAL) : checkAt;
+    if (now < due) {
+      checkTimer = setTimeout(() => { checkTimer = null; pump(); }, Math.ceil(due - now));
       return;
     }
+    observeFocus(currentFocus());
+    if (!focus || now < freshUntil || sameFocus(blockedFocus, focus) || now < spawnAt ||
+        now < (failures.get(focusKey(focus))?.until ?? 0) || retiring.size >= MAX_RETIRING ||
+        (proactive && sameFocus(lastResult?.focus, focus) && now < lastResult.until)) { wanted = null; return; }
     try {
       const current = getWorker();
-      wanted = false;
-      pending = { id: ++serial, epoch, focus, deadline: now + DEADLINE };
+      pending = { ...wanted, id: ++serial, epoch, focus, deadline: now + DEADLINE };
+      wanted = lastResult = null;
+      if (proactive) lastProactive = now;
       current.postMessage({ id: serial, focus });
       watchdog = setTimeout(timeout, Math.max(0, pending.deadline - performance.now()));
+      // A native password edit can cover immediately while UIA updates the sticky window.
+      // A missing style or an unavailable API leaves the request pending.
+      if (hasPasswordStyle(focus) && sameFocus(focus, currentFocus())) {
+        const at = performance.now();
+        pending.passwordUntil = at + NATIVE_FRESH;
+        privateResult(at, pending.passwordUntil);
+        lastResult = { focus, until: pending.passwordUntil };
+        log?.('password-style', pending.trigger, Math.round(at - pending.at));
+      }
     } catch (_) { retire(); crashed(); }
   }
+  function proactive(trigger) {
+    if (closed) return;
+    invalidate();
+    if (!automatic || manual || !canCheck()) return;
+    wanted = { trigger, at: performance.now() };
+    pump();
+  }
   function checkDown(name, now) {
-    let next;
-    try { readFocus ??= createFocusReader(); next = readFocus(); }
-    catch (_) { next = null; }
+    const changed = observeFocus(currentFocus());
     const typing = TYPING.test(name);
-    if (!sameFocus(focus, next) || (!MODIFIER.test(name) && (!typing || shortcuts.size))) invalidate();
-    focus = next;
-    if (focus && !sameFocus(focus, blockedFocus)) blockedFocus = null;
-    if (typing && !shortcuts.size && now >= freshUntil) { wanted = true; pump(); }
+    if (!shortcuts.size && /^(?:Tab|Enter|NumpadEnter)$/.test(name)) { proactive('tab'); return; }
+    if (changed || (!MODIFIER.test(name) && (!typing || shortcuts.size))) invalidate();
+    if (typing && !shortcuts.size && now >= freshUntil) {
+      lastKey = now;
+      if (wanted?.trigger !== 'key') {
+        clearTimeout(checkTimer);
+        checkTimer = null;
+        wanted = { trigger: 'key', at: now };
+      }
+      pump();
+    }
   }
   function key(code, name, down, paired) {
     const now = performance.now();
@@ -170,11 +256,11 @@ function createInputPrivacy(onChange, log) {
       if (/^(?:Ctrl|Alt|Meta)(?:Right)?$/.test(name)) {
         if (down) shortcuts.add(code); else shortcuts.delete(code);
       }
-      if (down) { lastKey = now; checkDown(name, now); }
+      if (down) checkDown(name, now);
     }
     let mask = null;
     if (manual) mask = 'hidden';
-    else if (automatic && verdict === 'private' && (on || now < freshUntil)) { privateKey(now); mask = 'private'; }
+    else if (automatic && verdict === 'private' && (now < holdUntil || now < freshUntil)) { privateKey(now); mask = 'private'; }
     else if (automatic && (verdict !== 'public' || now >= freshUntil || (!down && !paired))) mask = 'pending';
     else if (on) mask = 'pending';
     // Never reveal the release of a masked press, including across a mode change.
@@ -194,28 +280,27 @@ function createInputPrivacy(onChange, log) {
     automatic = auto && process.platform === 'win32';
     manual = always;
     invalidate();
+    lastResult = null;
     if (!automatic || manual) {
       retire();
       shortcuts.clear();
-      holdUntil = crashes = spawnAt = 0;
-      clearTimeout(holdTimer);
-      holdTimer = null;
-      publish(false);
+      crashes = spawnAt = 0;
+      clearCover();
     }
   }
   function reset() {
     invalidate();
-    focus = null;
+    focus = lastResult = null;
+    clearCover();
     hiddenDown.clear();
     shortcuts.clear();
   }
   function close() {
     closed = true;
     reset();
-    clearTimeout(holdTimer);
     retire();
   }
-  return { key, invalidate, configure, reset, close, get on() { return on; } };
+  return { key, proactive, invalidate, configure, reset, close, get on() { return on; } };
 }
 
 module.exports = { createInputPrivacy };

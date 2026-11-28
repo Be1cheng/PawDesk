@@ -21,10 +21,13 @@
   "catch"
  ],
  "poses": {
-  "images": { "mid": "cover_mid.png", "cover": "cover.png" },
+  "images": { "lift1": "cover_lift1.png", "mid": "cover_mid.png", "lift3": "cover_lift3.png", "cover": "cover.png" },
   "bodyFrom": 612,
   "tailEdge": [[1024, 420], [762, 430], [735, 486], [716, 520], [715, 595], [720, 620], [722, 670], [740, 720]],
   "chestEdge": [[0, 668], [255, 668], [305, 707], [392, 732], [565, 732], [652, 708], [710, 669], [1024, 669]],
+  "chestEdges": {
+   "lift1": [[0, 752], [240, 752], [265, 818], [310, 848], [643, 848], [690, 820], [716, 752], [1024, 752]]
+  },
   "feather": 8
  },
  "pupilR": 0.5
