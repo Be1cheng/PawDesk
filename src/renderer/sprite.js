@@ -54,13 +54,16 @@
     const settle = st.coverSettle || 0;
     // While the paws cover the eyes the cat sits still: no typing sway, bob, lean or wiggle.
     const still = st.coverPose ? 0 : 1;
-    const lean = ((st.lean || 0) + (st.sway || 0)) * still;
-    const dx = ((st.leanX || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5) * still;
+    const flick = ((st.earTwitch?.[1] || 0) - (st.earTwitch?.[0] || 0)) * 0.022;
+    const earSum = (st.earTwitch?.[0] || 0) + (st.earTwitch?.[1] || 0);
+    const perk = (st.earPerk || 0) * 0.032 - (st.shrink || 0) * 0.036;
+    const lean = ((st.lean || 0) + (st.sway || 0) + (st.poseTilt || 0) + flick) * still;
+    const dx = ((st.leanX || 0) + (st.headShake || 0) + Math.sin(st.t * 28) * (st.wiggle || 0) * 2.5) * still;
     const peek = st.peek || 0;
-    const dy = ((st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9) * still - (st.coverDrift || 0);
-    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05 + settle * 0.012;
+    const dy = ((st.bob || 0) * 0.9 + ((st.crouch || 0) + peek * 0.32) * 7 + (st.reach || 0) * 9 + (st.shrink || 0) * 3.8 - (st.earPerk || 0) * 2.2 + (st.posePitch || 0) * 3.2) * still - (st.coverDrift || 0);
+    const sx = 1 + R.breathe * 0.004 + (st.squash || 0) * 0.05 + settle * 0.012 + ((st.shrink || 0) * 0.024 - (st.earPerk || 0) * 0.012) * still;
     // The ears are part of the body art. Compress from the seat so the tips settle more than the eyes.
-    const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014 - settle * 0.03;
+    const sy = 1 - R.breathe * 0.006 - (st.squash || 0) * 0.07 - peek * 0.014 - settle * 0.03 + (perk + earSum * 0.012 - (st.posePitch || 0) * 0.014) * still;
     const c = Math.cos(lean), s = Math.sin(lean);
     return {
       o, K, pivot, lean, dx, dy, sx, sy,
@@ -122,6 +125,7 @@
     const K = e.K, E = e.rig.eyes;
     const gx = Math.max(-1, Math.min(1, st.eye.x || 0)), gy = Math.max(-1, Math.min(1, st.eye.y || 0));
     const dil = 0.94 + Math.max(0, Math.min(1, st.dilate || 0)) * 0.12;
+    const bright = Math.max(0, Math.min(1, st.eyeBright || 0));
     ctx.save(); ctx.globalAlpha = alpha;
     for (const ey of E.list) {
       const cx = o.x + ey.cx * K, cy = o.y + ey.cy * K, rx = ey.rx * K, ry = ey.ry * K;
@@ -137,14 +141,25 @@
       const pg = ctx.createRadialGradient(px, py - ry * 0.1, rx * 0.1, px, py, rx * pr * 1.08);
       pg.addColorStop(0, E.pupil); pg.addColorStop(0.85, E.pupil); pg.addColorStop(1, E.pupilEdge);
       ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(px, py, rx * pr, ry * pr * 1.03, 0, 0, Math.PI * 2); ctx.fill();
+      if (bright > 0.02) {
+        const bg = ctx.createRadialGradient(cx, cy + ry * 0.36, rx * 0.04, cx, cy + ry * 0.26, rx * 0.78);
+        bg.addColorStop(0, `rgba(225,248,255,${(bright * 0.44).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(225,248,255,0)');
+        ctx.fillStyle = bg; ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
+      }
       // soft top shading under the lid line
       const tg = ctx.createLinearGradient(0, cy - ry, 0, cy - ry * 0.3);
       tg.addColorStop(0, 'rgba(10,15,30,0.35)'); tg.addColorStop(1, 'rgba(10,15,30,0)');
       ctx.fillStyle = tg; ctx.fillRect(cx - rx, cy - ry, rx * 2, ry);
       // highlights ride along with the pupil a little
+      const hi = 1 + bright * 0.3;
       ctx.fillStyle = 'rgba(255,255,255,0.96)';
-      ctx.beginPath(); ctx.ellipse(px + rx * pr * 0.32, py - ry * pr * 0.5, rx * 0.15, ry * 0.15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(px + rx * pr * 0.32, py - ry * pr * 0.5, rx * 0.15 * hi, ry * 0.15 * hi, 0, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.ellipse(px - rx * pr * 0.45, py + ry * pr * 0.45, rx * 0.065, ry * 0.065, 0, 0, Math.PI * 2); ctx.fill();
+      if (bright > 0.1) {
+        ctx.fillStyle = `rgba(255,255,255,${(bright * 0.85).toFixed(3)})`;
+        ctx.beginPath(); ctx.ellipse(px - rx * pr * 0.14, py - ry * pr * 0.62, rx * 0.055, ry * 0.055, 0, 0, Math.PI * 2); ctx.fill();
+      }
       if (lid > 0.02) drawLid(ctx, e, ey, cx, cy, rx, ry, lid);
       ctx.restore();
     }

@@ -19,23 +19,25 @@
   const restL = () => restPaw('l', S.keyPoint(0.36, 0.2));
   const restR = () => restPaw('r', S.keyPoint(0.55, 0.2));
   // toes: curl per toe (see sprite.js drawToes), finger = the toe that does the pressing
-  const mkPaw = (p) => ({ x: p.x, y: p.y, vx: 0, vy: 0, tx: p.x, ty: p.y, z: 0, vz: 0, press: 0, lastHit: -9, strike: null, held: false,
+  const mkPaw = (p) => ({ x: p.x, y: p.y, vx: 0, vy: 0, tx: p.x, ty: p.y, z: 0, vz: 0, press: 0, lastHit: -9, strike: null, held: false, padPress: false,
     toes: [0, 0, 0, 0], tt: [0, 0, 0, 0], finger: -1, splay: 0, wrist: 0, knead: -9 });
   const st = {
     t: 0, look: { x: 0, y: 0 }, eye: { x: 0, y: 0 }, blink: 0, lid: 0, happy: 0, surprise: 0, dizzy: 0, mouth: 0,
-    dilate: 0.2, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
+    dilate: 0.2, eyeBright: 0, flow: 0, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
+    poseTilt: 0, posePitch: 0, earPerk: 0, shrink: 0,
     tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, peek: 0, bob: 0, spin: 0, spinPhase: 0,
     jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
     coverLift: 0, coverBlink: 0, coverPose: null, coverDrift: 0, coverSettle: 0, shyNod: 0, shyV: 0,
     paws: [mkPaw(S.keyPoint(0.36, 0.2)), mkPaw(S.keyPoint(0.55, 0.2))],
     mouse: { ox: 0, oy: 0, l: 0, r: 0, wheel: 0, x: S.MOUSE.x, y: S.MOUSE.y, gripped: false },
     hand: { ox: 0, oy: 0 }, // where the cat WANTS to move the mouse (from the real cursor's motion)
-    keyHeat: {}, keysDown: {}, showMouse: true,
+    keyHeat: {}, keysDown: {}, kbWaves: [], showMouse: true,
   };
   const cursor = { x: 170, y: 120, moved: 0, speed: 0, lastT: 0 };
   const now = () => performance.now() / 1000;
   const rnd = (a, b) => a + Math.random() * (b - a);
-  const T = { squish: 0, blep: 0, relax: 0, wiggle: 0, tilt: 0, happy: 0, dizzy: 0, surprise: 0, eat: 0, meow: 0, hiss: 0, huh: 0, cry: 0, spin: 0, wave: 0, stretch: 0, tongue: 0, pop: 0, shock: 0, groom: 0, slowBlink: 0, soul: 0, pat: 0 };
+  const T = { squish: 0, blep: 0, relax: 0, wiggle: 0, tilt: 0, happy: 0, dizzy: 0, surprise: 0, eat: 0, meow: 0, hiss: 0, huh: 0, cry: 0, spin: 0, wave: 0, stretch: 0, tongue: 0, pop: 0, shock: 0, groom: 0, slowBlink: 0, soul: 0, pat: 0,
+    enterNod: 0, copyPerk: 0, stamp: 0, undo: 0, tabGlance: 0, saveSmile: 0, bkspTilt: 0 };
   const on = (k) => now() < T[k];
 
   let lastInput = now();
@@ -45,7 +47,32 @@
   let yawnT = -1;
   let petAccum = 0, lastHeart = 0, purring = false;
   let spinAcc = 0, lastAngle = null;
-  let kpm = 0, lastKeyT = -9, lastSteam = 0, lastSweat = 0;
+  let kpm = 0, kpmOverride = null, lastKeyT = -9, lastSteam = 0, lastSweat = 0;
+  let peakFlow = 0, flowCooled = true;
+  let undoStreak = 0, lastUndoT = -9, undoShakeT = -9, undoShakeDir = 1, tabDir = 1;
+  const KPM_WIN = 6;
+  const kpmKeys = [], pastes = [], devQueue = [];
+  const arrowPose = { x: 0, y: 0, until: -9, lastCapT: -9, lastDir: null, count: 0 };
+  const cool = { enter: 0, bksp: 0, bkspPuff: 0, space: 0, copy: 0, paste: 0, undo: 0, undoSweat: 0, tab: 0, save: 0 };
+  const ARROW_DIRS = {
+    ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+    NumpadArrowLeft: { x: -1, y: 0 }, NumpadArrowRight: { x: 1, y: 0 }, NumpadArrowUp: { x: 0, y: -1 }, NumpadArrowDown: { x: 0, y: 1 },
+  };
+  function flowFromKpm(v) {
+    if (v <= 0) return 0;
+    if (v < 60) return (v / 60) * 0.2;
+    if (v < 140) return 0.2 + ((v - 60) / 80) * 0.3;
+    if (v < 240) return 0.5 + ((v - 140) / 100) * 0.3;
+    return Math.min(1, 0.8 + ((v - 240) / 60) * 0.2);
+  }
+  function addWave(wave) {
+    if (wave.kind === 'arrow' || wave.kind === 'save') {
+      const idx = st.kbWaves.findIndex((w) => w.kind === wave.kind);
+      if (idx >= 0) { st.kbWaves[idx] = { age: 0, ...wave }; return; }
+    }
+    if (st.kbWaves.length >= 6) st.kbWaves.shift();
+    st.kbWaves.push({ age: 0, ...wave });
+  }
   let streakStart = 0, tiredOverride = null;
   let hunt = 0, huntPhase = 0, huntT = 0, huntCool = 0, huntTarget = 0;
   let slowBlinkCool = 0;
@@ -200,12 +227,119 @@
     return cost[0] < cost[1] ? 0 : 1;
   }
   const capHolders = {}; // cap name -> Map(input name -> time down); several physical keys can share a cap
-  function capUp(cap) { delete st.keysDown[cap]; for (const p of st.paws) if (p.key === cap) { p.held = false; p.key = null; p.z = Math.max(p.z, 3); } }
+  function capUp(cap) { delete st.keysDown[cap]; for (const p of st.paws) if (p.key === cap) { p.held = false; p.padPress = false; p.key = null; p.z = Math.max(p.z, 3); } }
   function releaseAll() { // e.g. after hiding: key-ups that happened meanwhile were never seen
     heldKeys.clear();
     privatePresses.length = 0;
     for (const cap in capHolders) { capHolders[cap].clear(); capUp(cap); }
-    for (const p of st.paws) { p.held = false; p.key = null; }
+    for (const p of st.paws) { p.held = false; p.padPress = false; p.key = null; }
+  }
+  function choreographSpecial(t, rawName, target, info) {
+    const th = KB.THEMES[settings.kbTheme] || KB.THEMES.latte;
+    const R = head();
+    if (info.isEnter) {
+      st.bob = Math.max(st.bob, 3.2);
+      if (t >= cool.enter) {
+        cool.enter = t + 0.55;
+        T.enterNod = t + 0.26;
+        st.squashV = Math.max(st.squashV, 2.6);
+        addWave({ kind: 'enter', dur: 0.44 });
+        if (!settings.privacy) A.special('enter');
+      }
+    } else if (info.isBksp) {
+      if (info.bkspCount >= 7) {
+        T.bkspTilt = 0;
+        huh();
+      } else if (info.bkspCount >= 3) {
+        T.bkspTilt = t + 0.55;
+        st.bob = Math.max(st.bob, 2.0);
+        if (t >= cool.bksp) {
+          cool.bksp = t + 0.2;
+          st.earTwitch[info.bkspCount % 2] = 0.85;
+          addWave({ kind: 'bksp', x: target.x, y: target.y, dur: 0.24 });
+        }
+        if (t >= cool.bkspPuff) {
+          cool.bkspPuff = t + 0.35;
+          fx.emit('puff', target.x + rnd(-6, 6), target.y - 6, { vx: rnd(-10, 10), vy: -18, size: 3, life: 0.45 });
+        }
+      } else if (t >= cool.bksp) {
+        cool.bksp = t + 0.22;
+        st.earTwitch[info.bkspCount % 2] = 1;
+        addWave({ kind: 'bksp', x: target.x, y: target.y, dur: 0.22 });
+      }
+    } else if (info.isSpace) {
+      if (t >= cool.space) {
+        cool.space = t + 0.18;
+        st.bob = Math.max(st.bob, 2.2);
+        st.squashV = Math.max(st.squashV, 2.2);
+        addWave({ kind: 'space', dur: 0.42 });
+      }
+    } else if (info.isCopy) {
+      if (t >= cool.copy) {
+        cool.copy = t + 0.45;
+        T.copyPerk = t + 0.58;
+        st.earTwitch[1] = 0.9;
+        st.squashV = Math.min(st.squashV, -2.4);
+        fx.setClipOrb(target.x, target.y - 4, th.light || th.glow);
+        if (!settings.privacy) A.special('copy');
+      }
+    } else if (info.isPaste) {
+      st.bob = Math.max(st.bob, info.stamping ? 3.5 : 3.0);
+      if (t >= cool.paste) {
+        cool.paste = t + (info.stamping ? 0.22 : 0.32);
+        st.squashV = Math.max(st.squashV, info.stamping ? 3.6 : 2.8);
+        const dropped = fx.dropClipOrb(target.x, target.y - 2, R, th, () => addWave({ kind: 'paste', x: target.x, y: target.y, dur: 0.36 }));
+        if (!dropped) {
+          addWave({ kind: 'paste', x: target.x, y: target.y, dur: 0.34 });
+          if (info.stamping) fx.emit('spark', target.x + rnd(-8, 8), target.y - 6, { vx: rnd(-18, 18), vy: -28, g: 70, size: 3.2, life: 0.38, color: th.light || th.glow });
+        }
+        if (!settings.privacy) A.special('paste');
+      }
+      if (info.stamping) T.stamp = t + 0.9;
+    } else if (info.isUndo) {
+      undoStreak = t - lastUndoT < 2.5 ? undoStreak + 1 : 1;
+      lastUndoT = t;
+      if (t >= cool.undo) {
+        cool.undo = t + 0.32;
+        T.undo = t + 0.46;
+        undoShakeT = t;
+        undoShakeDir = -undoShakeDir;
+        st.squashV = Math.max(st.squashV, 2.4);
+        addWave({ kind: 'undo', dur: 0.42 });
+        if (!settings.privacy) A.special('undo');
+      }
+      if (undoStreak >= 3 && t >= cool.undoSweat) {
+        cool.undoSweat = t + 1.4;
+        fx.emit('sweat', -58, -22, { follow: true, vx: 0, vy: 8, size: 5, life: 1.0 });
+      }
+    } else if (info.isTab) {
+      if (t >= cool.tab) {
+        cool.tab = t + 0.25;
+        tabDir = heldKeys.has('Shift') || heldKeys.has('ShiftRight') ? -1 : 1;
+        T.tabGlance = t + 0.36;
+        addWave({ kind: 'tab', dir: tabDir, dur: 0.28 });
+        if (!settings.privacy) A.special('tab');
+      }
+    } else if (info.arrowDir) {
+      const changed = arrowPose.lastDir !== rawName;
+      arrowPose.count = t < arrowPose.until ? arrowPose.count + 1 : 1;
+      arrowPose.x = info.arrowDir.x;
+      arrowPose.y = info.arrowDir.y;
+      arrowPose.until = t + 0.65;
+      arrowPose.lastDir = rawName;
+      if (changed && info.arrowDir.x) st.earTwitch[info.arrowDir.x < 0 ? 0 : 1] = 0.75;
+      addWave({ kind: 'arrow', x: target.x, y: target.y, dx: info.arrowDir.x, dy: info.arrowDir.y, dur: 0.34 });
+    } else if (info.isSave) {
+      if (t >= cool.save) {
+        cool.save = t + 1.0;
+        T.saveSmile = t + 0.95;
+        T.happy = Math.max(T.happy, t + 0.85);
+        addWave({ kind: 'save', dur: 0.85 });
+        if (Math.random() < 0.5) fx.emit('heart', R.hx + rnd(-16, 16), R.hy - 48, { vx: rnd(-6, 6), vy: -32, size: 7.5, life: 1.25 });
+        else fx.emit('spark', R.hx + rnd(-16, 16), R.hy - 50, { vx: rnd(-6, 6), vy: -30, size: 5.5, life: 1.25, color: '#ffe07a' });
+        if (!settings.privacy) A.special('save');
+      }
+    }
   }
   function pressKey(name, synthetic, soft) {
     const t = now();
@@ -216,6 +350,7 @@
     if (suppressTyping()) {
       return;
     }
+    const rawName = name;
     let privatePress;
     if (name === 'Hidden') {
       // an anonymous letter lands on a random letter key; a fully private key on a few fixed home keys
@@ -223,6 +358,31 @@
       privatePress = { name, soft }; // distinct holder even when another press uses the same cap
       privatePresses.push(privatePress);
     }
+    // Only a held modifier (Shift / Ctrl / Alt / Win) makes a combo like "Ctrl+C". Two letters never do:
+    // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
+    for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
+    const hasCtrl = heldKeys.has('Ctrl') || heldKeys.has('CtrlRight');
+    const ctrlOnly = !privatePress && hasCtrl && !heldKeys.has('Alt') && !heldKeys.has('AltRight') &&
+      !heldKeys.has('Meta') && !heldKeys.has('MetaRight') && !heldKeys.has('Shift') && !heldKeys.has('ShiftRight');
+    const isEnter = !privatePress && (rawName === 'Enter' || rawName === 'NumpadEnter');
+    const isBksp = !privatePress && rawName === 'Backspace';
+    const isSpace = !privatePress && rawName === 'Space';
+    const isTab = !privatePress && rawName === 'Tab';
+    const arrowDir = !privatePress ? ARROW_DIRS[rawName] || null : null;
+    const isCopy = ctrlOnly && rawName === 'C';
+    const isPaste = ctrlOnly && rawName === 'V';
+    const isUndo = ctrlOnly && rawName === 'Z';
+    const isSave = ctrlOnly && rawName === 'S';
+    if (!isUndo && !KB.MODIFIER_NAMES[rawName]) undoStreak = 0;
+    let bkspCount = 0;
+    if (isBksp) {
+      if (!synthetic) { backspaces.push(t); prune(backspaces, 3); bkspCount = backspaces.length; }
+      else bkspCount = 1;
+    }
+    let stamping = false;
+    if (isPaste && !synthetic) { pastes.push(t); prune(pastes, 2); stamping = pastes.length >= 3; }
+    const arrowRepeat = !!(arrowDir && t < arrowPose.until && arrowPose.lastDir === rawName);
+
     const k = KB.keyFor(name);
     const holder = privatePress || (synthetic ? name + '#' + t : name);
     (capHolders[k.name] = capHolders[k.name] || new Map()).set(holder, t);
@@ -233,23 +393,34 @@
     const p = st.paws[i];
     // the paw lands exactly on the key; far keys make the body lean over (see update)
     const dist = Math.hypot(p.x - target.x, p.y - target.y);
-    // which toe presses: one of the two middle toes, mostly the inner one; hunt-and-peck keeps the same toe
-    const inner = i === 0 ? 2 : 1, other = i === 0 ? 1 : 2;
-    if (!(i === lastPaw && t - lastPawT < 0.6 && p.finger >= 0)) p.finger = Math.random() < 0.72 ? inner : other;
-    // a toe sitting right of the paw's centre should hit a key that lies right of it: shift the paw so the toe lands on the key
-    const toeOff = TOE_X[i][p.finger] || 0;
-    strike(p, { x: target.x - toeOff, y: target.y + 1 }, 8 + Math.min(6, dist * 0.06), 0.075 + Math.min(0.05, dist / 2500));
+    let strikeH = 8 + Math.min(6, dist * 0.06);
+    let strikeDur = 0.075 + Math.min(0.05, dist / 2500);
+    if (isEnter) { strikeH += 4; strikeDur = Math.min(strikeDur, 0.085); }
+    else if (isPaste) { strikeH += stamping ? 6 : 4; strikeDur = stamping ? 0.06 : Math.min(strikeDur, 0.08); }
+    else if (isBksp && bkspCount >= 3 && bkspCount < 7) { strikeH = 7; strikeDur = 0.055; }
+    else if (arrowRepeat) { strikeH = 5; strikeDur = 0.06; }
+
+    let toeOff = 0;
+    if (isSpace) {
+      p.finger = -1; p.padPress = true; // Space: soft paw-pad press instead of a single poked toe
+    } else {
+      p.padPress = false;
+      // which toe presses: one of the two middle toes, mostly the inner one; hunt-and-peck keeps the same toe
+      const inner = i === 0 ? 2 : 1, other = i === 0 ? 1 : 2;
+      if (!(i === lastPaw && t - lastPawT < 0.6 && p.finger >= 0)) p.finger = Math.random() < 0.72 ? inner : other;
+      // a toe sitting right of the paw's centre should hit a key that lies right of it: shift the paw so the toe lands on the key
+      toeOff = TOE_X[i][p.finger] || 0;
+    }
+    strike(p, { x: target.x - toeOff, y: target.y + 1 }, strikeH, strikeDur);
     lastKeyPos = target; lastPaw = i; lastPawT = t;
     p.held = true; p.key = k.name;
     st.bob = 1.6;
-    // Only a held modifier (Shift / Ctrl / Alt / Win) makes a combo like "Ctrl+C". Two letters never do:
-    // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
-    for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
-    if (settings.showKeycaps && name !== 'Unknown') {
+    const skipCap = arrowRepeat && t - arrowPose.lastCapT < 0.8;
+    if (settings.showKeycaps && name !== 'Unknown' && !skipCap) {
       let label = privatePress?.soft && !settings.privacy ? softLabel() : '•'; // a cute stand-in for an anonymous letter
       if (!settings.privacy && !privatePress) {
         const combo = new Set();
-        for (const [n, t0] of heldKeys) {
+        for (const [n] of heldKeys) {
           if (n !== name && KB.MODIFIER_NAMES[n]) combo.add(KB.labelFor(n));
         }
         combo.add(KB.labelFor(name));
@@ -257,22 +428,26 @@
       }
       // the cap pops when the toe actually hits the key, not while the paw is still in the air
       fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2, KB.THEMES[settings.kbTheme], p.strike ? p.strike.dur : 0);
+      if (arrowDir) arrowPose.lastCapT = t;
     }
     if (!synthetic && !privatePress) heldKeys.set(name, t);
     if (settings.soundKeys) {
       let kind = 'down';
       if (!privatePress && !settings.privacy) {
-        if (name === 'Space') kind = 'spaceDown';
-        if (name === 'Enter' || name === 'NumpadEnter') kind = 'enterDown';
+        if (isSpace) kind = 'spaceDown';
+        else if (isEnter) kind = 'enterDown';
+        else if (isBksp) kind = 'bkspDown';
       }
       A.key(kind);
     }
+    choreographSpecial(t, rawName, target, { isEnter, isBksp, bkspCount, isSpace, isTab, arrowDir, isCopy, isPaste, stamping, isUndo, isSave });
     if (settings.popMode) { T.pop = t + 0.2; A.pop(); }
     huntPhase = 0; hunt = 0;
     if (synthetic) return;
+    kpmKeys.push(t); prune(kpmKeys, KPM_WIN);
+    flowCooled = false;
     recentKeys.push(t); prune(recentKeys, 0.4);
     if (recentKeys.length >= 7 && !on('shock')) T.shock = t + 1.3; // keyboard smash -> shocked
-    if (name === 'Backspace') { backspaces.push(t); prune(backspaces, 3); if (backspaces.length >= 7) huh(); }
   }
   function releaseKey(name) {
     if (suppressTyping() || (name === 'Hidden' && !privatePresses.length)) return;
@@ -334,10 +509,17 @@
 
   function clearTyping() {
     // Preserve each paw's current height, including a strike interrupted in midair.
-    for (const p of st.paws) { p.strike = null; p.key = null; p.lastHit = -9; }
+    for (const p of st.paws) { p.strike = null; p.key = null; p.padPress = false; p.lastHit = -9; }
     releaseAll();
     fx.clearKeycaps();
+    fx.clearClipOrb();
     st.keyHeat = {};
+    st.kbWaves.length = 0;
+    kpmKeys.length = 0; pastes.length = 0; kpmOverride = null;
+    st.flow = peakFlow = 0; flowCooled = true;
+    undoStreak = 0; undoShakeT = -9;
+    arrowPose.until = -9; arrowPose.count = 0; arrowPose.lastDir = null;
+    T.enterNod = T.copyPerk = T.stamp = T.undo = T.tabGlance = T.saveSmile = T.bkspTilt = 0;
     lastKeyPos = null; lastPawT = -9;
   }
   paw.on('private-input', ({ on }) => {
@@ -943,6 +1125,8 @@
       for (let k = 0; k < 4; k++) tt[k] = -0.2 + 0.3 * Math.sin(t * 3.2 + k * 0.9 + i * 2); splay = 0.7; rate = 10;
     } else if (st.coverLift > 0) {
       all(0); // relaxed toes as the paws leave the keys
+    } else if (p.padPress && (p.strike || p.held)) {
+      all(-0.15); splay = 0.28; rate = 42;                 // Space: soft paw-pad press
     } else if (p.strike) {
       const u = Math.min(1, (tn - p.strike.t0) / p.strike.dur);
       all(0.7);                                            // the other toes tuck in
@@ -989,6 +1173,7 @@
   function update(dt, frameTime = now()) {
     const t = (st.t += dt);
     const tn = now();
+    while (devQueue.length && devQueue[0].at <= tn) devQueue.shift().fn();
     const idle = tn - lastInput;
     advanceFade(tn, dt);
     const peeking = suppressHover(tn);
@@ -1017,9 +1202,31 @@
     st.huh = approach(st.huh, on('huh') ? 1 : 0, 8, dt);
     st.shock = approach(st.shock, on('shock') ? 1 : 0, 10, dt);
     st.cry = approach(st.cry, on('cry') ? 1 : 0, 8, dt);
-    const feverTarget = kpm >= 240 && tn - lastPawT < 1.5 ? 1 : 0;
-    st.fever = approach(st.fever, feverTarget, feverTarget ? 2.5 : 1.2, dt);
-    if (tn - lastKeyT > 1.2) kpm = Math.max(0, kpm - dt * 60);
+    // smooth flow heat from sliding-window KPM (L0 <60, L1 60-140, L2 140-240, L3 240+)
+    prune(kpmKeys, KPM_WIN);
+    const typingActive = tn - lastKeyT < 1.5;
+    const winKpm = kpmKeys.length * (60 / KPM_WIN);
+    const effKpm = kpmOverride != null ? kpmOverride : winKpm;
+    const flowTarget = typingActive ? flowFromKpm(effKpm) : 0;
+    st.flow = approach(st.flow, flowTarget, flowTarget > st.flow ? 2.6 : 1.6, dt);
+    if (st.flow < 0.004 && flowTarget === 0) st.flow = 0;
+    if (typingActive) {
+      if (st.flow > peakFlow) peakFlow = st.flow;
+    } else {
+      if (kpmOverride != null) { kpmOverride = Math.max(0, kpmOverride - dt * 120); if (kpmOverride <= 0) kpmOverride = null; }
+      if (!flowCooled && peakFlow >= 0.28 && !sleeping && !st.held && !covering()) {
+        flowCooled = true;
+        peakFlow = 0;
+        const M = mouth();
+        fx.emit('puff', M.x + 11, M.y - 2, { vx: 13, vy: -10, size: 3.6, life: 0.75 });
+        if (blinkT < 0 && !on('slowBlink') && !on('happy')) { blinkT = 0; nextBlink = rnd(2.8, 5.5); }
+      } else if (!flowCooled && st.flow < 0.02) {
+        flowCooled = true;
+        peakFlow = 0;
+      }
+    }
+    kpm = effKpm;
+    st.fever = S.clamp((st.flow - 0.74) / 0.11, 0, 1);
     // 班味: dark circles after ~40 min of continuous typing
     const streak = tn - lastKeyT < 180 && streakStart ? tn - streakStart : 0;
     st.tired = approach(st.tired, tiredOverride != null ? tiredOverride : S.clamp((streak - 40 * 60) / 600, 0, 1), 1, dt);
@@ -1062,10 +1269,12 @@
       huntPhase = 0; hunt = 0; huntCool = tn + 8;
     }
     const stretchingNow = on('stretch');
-    st.crouch = approach(st.crouch, huntPhase === 1 ? 1 : stretchingNow ? 1.3 : 0, stretchingNow ? 3 : 8, dt);
+    const flowCrouch = !sleeping && !st.held ? S.clamp((st.flow - 0.2) / 0.8, 0, 1) * 0.26 : 0;
+    st.crouch = approach(st.crouch, huntPhase === 1 ? 1 : stretchingNow ? 1.3 : flowCrouch, stretchingNow ? 3 : 8, dt);
     st.wiggle = approach(st.wiggle || 0, huntPhase === 1 ? 1 : 0, 8, dt);
 
     // --- look target
+    const patrolling = tn < arrowPose.until;
     let lx, ly;
     if (st.held) { lx = Math.sin(t * 2) * 0.2; ly = 0.3; }
     else if (sleeping) { lx = 0; ly = 0.5; }
@@ -1073,6 +1282,8 @@
     else if (moyu) { lx = -0.45; ly = 0.7; }
     else if (fx.prop && fx.prop.kind === 'water' && !fx.prop.gone) { lx = -0.8; ly = 0.6; }
     else if (on('groom')) { lx = -0.2; ly = 0.2; }
+    else if (on('tabGlance')) { lx = tabDir * 0.95; ly = 0.04; }
+    else if (patrolling) { lx = arrowPose.x * 0.9; ly = arrowPose.y * 0.78; }
     else {
       // priority: a moving mouse > the key just typed > the cursor, lazily
       let tx = cursor.x, ty = cursor.y;
@@ -1083,7 +1294,9 @@
     }
     st.look.x = approach(st.look.x, lx, 6, dt); st.look.y = approach(st.look.y, ly, 6, dt);
     st.eye.x = approach(st.eye.x, S.clamp(lx * 1.35, -1, 1), 18, dt); st.eye.y = approach(st.eye.y, S.clamp(ly * 1.35, -1, 1), 18, dt);
-    st.dilate = approach(st.dilate, st.held || huntPhase === 1 ? 1 : st.surprise > 0.5 ? 0.85 : st.happy > 0.5 ? 0.6 : drowsy ? 0.5 : 0.25, 6, dt);
+    const baseDil = st.held || huntPhase === 1 ? 1 : on('copyPerk') ? 0.95 : st.surprise > 0.5 ? 0.85 : st.happy > 0.5 ? 0.6 : drowsy ? 0.5 : 0.25 + st.flow * 0.28;
+    st.dilate = approach(st.dilate, Math.min(1, baseDil), on('copyPerk') ? 18 : 6, dt);
+    st.eyeBright = approach(st.eyeBright, on('copyPerk') ? 1 : 0, on('copyPerk') ? 22 : 8, dt);
 
     // --- blinking, lids, yawns
     if (blinkT >= 0) { // quick close (70ms), a tiny hold, softer open (110ms) - like a real blink
@@ -1108,15 +1321,17 @@
     const licking = groomStroke > 0.15;
     let lidTarget = sleeping ? 1 : loafing ? 0.5 : drowsy ? 0.6 : 0;
     if (on('slowBlink')) { const u = (T.slowBlink - tn) / 1.3; lidTarget = Math.sin(u * Math.PI) * 0.95; }
+    if (on('saveSmile')) { const u = (T.saveSmile - tn) / 0.95; lidTarget = Math.max(lidTarget, Math.sin(u * Math.PI) * 0.8); }
     if (grooming) lidTarget = 0.88; // leave the blep and its lowered lids visible
     if (yawnT >= 0 || on('relax')) lidTarget = 0.95;
     if (st.hiss > 0.5) lidTarget = 0.4;
-    if (st.fever > 0.5) lidTarget = 0.22; // focused
+    if (st.flow > 0.45) lidTarget = Math.max(lidTarget, S.clamp((st.flow - 0.45) / 0.55, 0, 1) * 0.24); // focused
+    if (on('enterNod')) lidTarget = Math.max(lidTarget, 0.28);
     if (st.tired > 0.5 && !sleeping) lidTarget = Math.max(lidTarget, 0.35);
     if (st.surprise > 0.5 || st.huh > 0.5 || st.shock > 0.5 || huntPhase === 1) lidTarget = 0;
-    st.lid = approach(st.lid, lidTarget, sleeping ? 2 : on('slowBlink') ? 12 : 7, dt);
+    st.lid = approach(st.lid, lidTarget, sleeping ? 2 : on('slowBlink') || on('saveSmile') ? 12 : 7, dt);
     st.headDrop = approach(st.headDrop, sleeping ? 8 : drowsy ? 3 : 0, 2.5, dt);
-    st.earDroop = approach(st.earDroop, sleeping ? 0.5 : on('pat') ? 0.6 : st.cry > 0.5 ? 0.7 : st.tired > 0.5 ? 0.25 : st.surprise > 0.5 ? -0.2 : huntPhase === 1 ? -0.15 : 0, 8, dt);
+    st.earDroop = approach(st.earDroop, sleeping ? 0.5 : on('pat') ? 0.6 : on('undo') ? 0.65 : st.cry > 0.5 ? 0.7 : st.tired > 0.5 ? 0.25 : on('copyPerk') ? -0.45 : st.surprise > 0.5 ? -0.2 : huntPhase === 1 ? -0.15 : 0, 8, dt);
     st.bubble = approach(st.bubble, sleeping ? 1 : 0, sleeping ? 0.6 : 8, dt);
     st.tilt = approach(st.tilt, yawnTilt + st.huh * 0.24 + (st.dizzy ? Math.sin(t * 5) * 0.1 : 0), 8, dt);
     st.bob = approach(st.bob, Math.max(0, groomStroke) * 1.8, 18, dt);
@@ -1137,7 +1352,16 @@
       }
     }
     st.earTwitch[0] = approach(st.earTwitch[0], 0, 7, dt); st.earTwitch[1] = approach(st.earTwitch[1], 0, 7, dt);
-    st.headShake = approach(st.headShake, st.hiss > 0.5 ? Math.sin(t * 36) * 1 : 0, 4, dt);
+    const undoEl = tn - undoShakeT;
+    const undoShake = undoEl >= 0 && undoEl < 0.34 ? Math.sin((undoEl / 0.34) * Math.PI * 2) * (1 - undoEl / 0.34) * undoShakeDir : 0;
+    st.headShake = approach(st.headShake, undoShake ? undoShake * 3.8 : st.hiss > 0.5 ? Math.sin(t * 36) * 1 : 0, undoShake ? 28 : 4, dt);
+    const poseTiltT = (on('bkspTilt') ? -0.055 : 0) + st.huh * 0.075 + (on('tabGlance') ? tabDir * 0.038 : 0) + (patrolling ? arrowPose.x * 0.062 : 0) + undoShake * 0.045;
+    const enterNod = on('enterNod') ? Math.sin(((T.enterNod - tn) / 0.26) * Math.PI) * 0.7 : 0;
+    const posePitchT = enterNod + (patrolling ? arrowPose.y * 0.9 : 0);
+    st.poseTilt = approach(st.poseTilt, poseTiltT, 16, dt);
+    st.posePitch = approach(st.posePitch, posePitchT, 18, dt);
+    st.earPerk = approach(st.earPerk, Math.min(1, (on('copyPerk') ? 1 : 0) + (patrolling && arrowPose.y < 0 ? 0.35 : 0)), on('copyPerk') ? 22 : 10, dt);
+    st.shrink = approach(st.shrink, on('undo') ? 1 : 0, on('undo') ? 22 : 10, dt);
     st.tongue = approach(st.tongue, on('tongue') || licking ? 1 : 0, 16, dt);
 
     // mouth
@@ -1157,7 +1381,8 @@
     const stretching = on('stretch');
     if (stretching && yawnT < 0 && T.stretch - tn > 2.2) yawnT = 0; // stretch comes with a big yawn
     spring(st, 'squash', 'squashV', st.held ? -0.45 : stretching ? 0.12 : st.hiss > 0.5 ? (settings.skin === 'maodie' ? -0.28 : 0.18) : 0, 200, 14, dt); // 脊背龙: the maodie arches up tall
-    st.tailSpeed = approach(st.tailSpeed, st.hiss > 0.5 ? 3 : huntPhase === 1 ? 2.8 : st.fever > 0.5 ? 2.4 : sleeping ? 0.5 : st.happy > 0.5 ? 1.9 : 1.15, 1.5, dt);
+    const flowTail = 1.15 + st.flow * 1.45;
+    st.tailSpeed = approach(st.tailSpeed, st.hiss > 0.5 ? 3 : huntPhase === 1 ? 2.8 : sleeping ? 0.5 : st.happy > 0.5 ? Math.max(1.9, flowTail) : flowTail, 1.5, dt);
     st.tailPhase = (st.tailPhase || 0) + dt * st.tailSpeed;
 
     // fast typing: subtle steam + a bead of sweat
@@ -1172,7 +1397,7 @@
     st.squish = on('squish');
     st.popping = on('pop');
     st.chewing = on('eat');
-    st.blepping = licking || on('blep') || (st.fever > 0.6 && Math.sin(t * 0.7) > 0.6); // concentration blep while typing fast
+    st.blepping = licking || on('blep') || on('stamp') || (st.flow > 0.62 && Math.sin(t * (st.fever > 0.5 ? 0.7 : 0.55)) > (st.fever > 0.5 ? 0.55 : 0.8)); // concentration blep while typing fast
     st.yawning = yawnT >= 0;
     updateFish(dt, tn);
     if (privateInput || coverPhase || st.coverBlink || st.shyNod || st.shyV) {
@@ -1193,7 +1418,7 @@
     {
       const SPR = window.PawSprite;
       let leanT = st.look.x * (mouseInUse(tn) ? 0.01 : 0.035) + (st.petLean || 0) + (st.mouse.gripped ? st.hand.ox * 0.003 : 0); // the shoulder goes with the arm that moves the mouse
-      let reachT = 0; // 0..1: how far the chest dips forward so a paw can reach the front rows
+      let reachT = !sleeping && !st.held ? S.clamp((st.flow - 0.35) / 0.65, 0, 1) * 0.3 : 0; // 0..1: how far the chest dips forward so a paw can reach the front rows
       if (SPR && !st.held) {
         const reach = SPR.legReach(settings.skin) * 1.12;
         st.paws.forEach((p, i) => {
@@ -1284,6 +1509,11 @@
         if (sh) st.mouse.yaw = approach(st.mouse.yaw || 0, Math.atan2(p.x - sh.x, p.y - sh.y) * 0.12, 8, dt);
       }
       st.mouse.ox = st.mouse.x - S.MOUSE.x; st.mouse.oy = st.mouse.y - S.MOUSE.y;
+    }
+    if (st.kbWaves.length) {
+      let live = 0;
+      for (const w of st.kbWaves) { w.age += dt; if (w.age < w.dur) st.kbWaves[live++] = w; }
+      st.kbWaves.length = live;
     }
     fx.update(dt);
     updateHover();
@@ -1379,7 +1609,7 @@
     releaseAll(); pointerDown = null; st.held = false;
     hasCursor = ctrl = pointerHeld = desktopPress = false;
     secondaryPointer = null; resetFade();
-    if (!v) { purring = false; A.purr(false); petAccum = 0; if (fishCatch) { fishCatch.p.life = 0; fishCatch = null; st.catching = false; } }
+    if (!v) { purring = false; A.purr(false); petAccum = 0; st.kbWaves.length = 0; fx.clearClipOrb(); if (fishCatch) { fishCatch.p.life = 0; fishCatch = null; st.catching = false; } }
     updateHover(); // main re-armed click-through; the next cursor sample re-evaluates hover
     if (v === true) pokeLoop();
     else {
@@ -1397,7 +1627,7 @@
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const action = coverMoving(t) || fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastPawT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+    const action = coverMoving(t) || fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastPawT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || st.kbWaves.length || fx.clipOrbMoving() || devQueue.length || pointerDown || st.held || fishCatch
       || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
     const lively = t - cursor.moved < 1.2 || !covering() && t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
@@ -1433,18 +1663,78 @@
   if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) applySettings(s, true); }).catch(() => {});
 
   // exposed for the preview/test harness
-  if (location.pathname.endsWith('/preview.html') && paw.emit) {
+  const isPreview = location.pathname.endsWith('/preview.html');
+  function queueStep(delay, fn) {
+    devQueue.push({ at: now() + delay, fn });
+    devQueue.sort((a, b) => a.at - b.at);
+    pokeLoop();
+  }
+  function devTap(name, at = 0, hold = 0.07) {
+    queueStep(at, () => onInput({ t: 'kd', name }));
+    queueStep(at + hold, () => onInput({ t: 'ku', name }));
+  }
+  function devChord(mod, keys, spacing = 0.14) {
+    queueStep(0, () => onInput({ t: 'kd', name: mod }));
+    keys.forEach((k, idx) => devTap(k, 0.04 + idx * spacing, 0.06));
+    queueStep(0.08 + keys.length * spacing, () => onInput({ t: 'ku', name: mod }));
+  }
+  function triggerSpecial(kind) {
+    if (!isPreview) return;
+    if (devQueue.length) { devQueue.length = 0; releaseAll(); }
+    if (kind === 'enter') devTap('Enter');
+    else if (kind === 'bksp1') devTap('Backspace');
+    else if (kind === 'bksp4') [0, 0.12, 0.24, 0.36].forEach((d) => devTap('Backspace', d, 0.05));
+    else if (kind === 'bksp7') for (let i = 0; i < 7; i++) devTap('Backspace', i * 0.09, 0.04);
+    else if (kind === 'space') devTap('Space');
+    else if (kind === 'copy') devChord('Ctrl', ['C']);
+    else if (kind === 'paste') devChord('Ctrl', ['V']);
+    else if (kind === 'stamp') devChord('Ctrl', ['V', 'V', 'V', 'V'], 0.15);
+    else if (kind === 'undo') devChord('Ctrl', ['Z']);
+    else if (kind === 'undo3') devChord('Ctrl', ['Z', 'Z', 'Z'], 0.22);
+    else if (kind === 'tab') devTap('Tab');
+    else if (kind === 'arrows') ['ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowUp', 'ArrowDown'].forEach((k, i) => devTap(k, i * 0.14, 0.06));
+    else if (kind === 'save') devChord('Ctrl', ['S']);
+    else if (kind === 'flow1' || kind === 'flow2' || kind === 'flow3') {
+      const targetKpm = kind === 'flow1' ? 100 : kind === 'flow2' ? 190 : 280;
+      kpmOverride = targetKpm; kpm = targetKpm; flowCooled = false;
+      const seq = 'ASDFJKLQWE';
+      for (let i = 0; i < 10; i++) devTap(seq[i], i * 0.1, 0.05);
+    } else if (kind === 'cooldown') {
+      kpmOverride = 210; kpm = 210; st.flow = 0.72; peakFlow = 0.72; flowCooled = false;
+      devTap('F', 0, 0.06);
+    }
+    pokeLoop();
+  }
+  if (isPreview && paw.emit) {
     const panel = document.getElementById('panel');
+    const anchor = panel.querySelector('p');
     for (const on of [true, false]) {
       const button = document.createElement('button');
       button.textContent = on ? 'Private on' : 'Private off';
       button.onclick = () => paw.emit('private-input', { on });
-      panel.insertBefore(button, panel.querySelector('p'));
+      panel.insertBefore(button, anchor);
+    }
+    const h = document.createElement('h4');
+    h.textContent = 'Special / Flow';
+    panel.insertBefore(h, anchor);
+    for (const [id, label] of [
+      ['enter', 'Enter'], ['bksp1', 'Bksp×1'], ['bksp4', 'Bksp×4'], ['bksp7', 'Bksp×7'],
+      ['space', 'Space'], ['copy', 'Ctrl+C'], ['paste', 'Ctrl+V'], ['stamp', 'Ctrl+V×4'],
+      ['undo', 'Ctrl+Z'], ['undo3', 'Ctrl+Z×3'], ['tab', 'Tab'], ['arrows', 'Arrows'],
+      ['save', 'Ctrl+S'], ['flow1', 'Flow L1'], ['flow2', 'Flow L2'], ['flow3', 'Flow L3'], ['cooldown', 'Cool-down'],
+    ]) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => triggerSpecial(id);
+      panel.insertBefore(button, anchor);
     }
   }
-  if (location.pathname.endsWith('/preview.html')) window.__paw = {
+  if (isPreview) window.__paw = {
     st, fx, T, pressKey, releaseKey, clickAt, feed, greet, water, soul, bye, wiggle, hiss, huh, onInput,
-    setIdle: (s) => { lastInput = now() - s; }, setKpm: (v) => { kpm = v; }, setTired: (v) => { tiredOverride = v; },
+    trigger: triggerSpecial,
+    setIdle: (s) => { lastInput = now() - s; },
+    setKpm: (v) => { kpmOverride = v; kpm = v; if (v > 0) { lastKeyT = now(); flowCooled = false; } },
+    setTired: (v) => { tiredOverride = v; },
     groom: () => { T.groom = now() + GROOM_DURATION; }, loaf: () => { lastInput = now() - 25; },
     moyu: () => { const fp = S.keyPoint(0.12, 0.22); fx.setProp('fish', 50, fp.x, fp.y); lastInput = now() - 50; },
     hunt: () => { huntPhase = 1; huntT = now(); cursor.x = 40; cursor.y = 150; },

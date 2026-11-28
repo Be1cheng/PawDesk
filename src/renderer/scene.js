@@ -23,6 +23,11 @@
     const r = Math.round(lerp(pa >> 16, pb >> 16, t)), g = Math.round(lerp((pa >> 8) & 255, (pb >> 8) & 255, t)), bl = Math.round(lerp(pa & 255, pb & 255, t));
     return `rgb(${r},${g},${bl})`;
   }
+  function mixHex(a, b, t) {
+    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+    const r = Math.round(lerp(pa >> 16, pb >> 16, t)), g = Math.round(lerp((pa >> 8) & 255, (pb >> 8) & 255, t)), bl = Math.round(lerp(pa & 255, pb & 255, t));
+    return '#' + ((r << 16) | (g << 8) | bl).toString(16).padStart(6, '0');
+  }
   function star(ctx, x, y, r) {
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
@@ -267,7 +272,7 @@
     };
   }
 
-  function drawKey(ctx, k, heat, down) {
+  function drawKey(ctx, k, heat, down, flow = 0) {
     const pose = down ? k.pressed : k.rest;
     ctx.fillStyle = pose.wall;
     ctx.fill(pose.skirt);
@@ -279,7 +284,7 @@
     const glow = down ? Math.max(heat, HELD_GLOW) : heat;
     if (glow > 0) {
       const alpha = ctx.globalAlpha;
-      ctx.globalAlpha = alpha * glow * (down ? 0.31 : 0.37);
+      ctx.globalAlpha = Math.min(1, alpha * glow * (down ? 0.31 : 0.37) * (1 + flow * 0.32));
       ctx.fillStyle = pose.glow;
       ctx.fill(pose.face);
       ctx.globalAlpha = alpha;
@@ -415,32 +420,130 @@
       edge.fillRect(tintX, tintY, tintW, tintH);
       outerGlow = { canvas: edge.canvas, x: glowX, y: glowY };
     }
-    return { th, m, x, y, board: board.canvas, caps: caps.canvas, well, wellTop, wellBottom, light, halo: switchLight(th.glow), outerGlow, keys, active: [] };
+    const mid = kbPoint(0.5, 0.5);
+    const waveCol = th.light || th.accent;
+    const warmCol = mixHex(th.glow, '#ffd878', 0.65);
+    const flowCol = th.light || th.glow;
+    const flowGrad = board.createRadialGradient(mid.x, mid.y, 8, mid.x, mid.y, 128);
+    flowGrad.addColorStop(0, flowCol);
+    flowGrad.addColorStop(0.65, flowCol + 'b0');
+    flowGrad.addColorStop(1, flowCol + '40');
+    const warmGrad = board.createRadialGradient(mid.x, mid.y, 8, mid.x, mid.y, 132);
+    warmGrad.addColorStop(0, warmCol);
+    warmGrad.addColorStop(0.65, warmCol + 'b8');
+    warmGrad.addColorStop(1, warmCol + '44');
+    return {
+      th, m, x, y, board: board.canvas, caps: caps.canvas, well, wellTop, wellBottom, light,
+      halo: switchLight(th.glow), accentHalo: switchLight(waveCol), warmHalo: switchLight(warmCol),
+      ringLight: th.effect === 'reactive' ? light : switchLight(waveCol, true),
+      flowGrad, warmGrad, outerGlow, keys, active: [],
+    };
+  }
+
+  function drawWavePass(ctx, waves, cache, alpha, over) {
+    const { th, well, halo, accentHalo, warmHalo, ringLight, warmGrad } = cache;
+    const scale = over ? 0.42 : 1;
+    for (const w of waves) {
+      const p = clamp(w.age / w.dur, 0, 1);
+      if (p <= 0 || p >= 1) continue;
+      const e = 1 - (1 - p) * (1 - p);
+      const env = Math.sin(p * Math.PI);
+      if (w.kind === 'enter') {
+        const pt = keyPoint(lerp(-0.06, 1.06, e), 0.625);
+        const rx = over ? 36 : 48, ry = over ? 10 : 16;
+        ctx.globalAlpha = alpha * env * 0.72 * scale;
+        ctx.drawImage(over ? halo : accentHalo, pt.x - rx, pt.y - ry, rx * 2, ry * 2);
+      } else if (w.kind === 'space') {
+        const fade = env * (1 - p * 0.3);
+        const c = keyPoint(0.4417, 0.125), rx = 18 + 62 * e, ry = over ? 9 : 13;
+        ctx.globalAlpha = alpha * fade * 0.64 * scale;
+        ctx.drawImage(halo, c.x - rx, c.y - ry, rx * 2, ry * 2);
+        const l = keyPoint(0.4417 - 0.25 * e, 0.125), r = keyPoint(0.4417 + 0.25 * e, 0.125);
+        ctx.globalAlpha = alpha * fade * 0.56 * scale;
+        ctx.drawImage(accentHalo, l.x - 20, l.y - 9, 40, 18);
+        ctx.drawImage(accentHalo, r.x - 20, r.y - 9, 40, 18);
+      } else if (w.kind === 'undo') {
+        const arcPt = (k) => keyPoint(lerp(0.98, 0.02, k), 0.54 - Math.sin(k * Math.PI) * 0.28);
+        const pt = arcPt(e);
+        ctx.globalAlpha = alpha * env * 0.7 * scale;
+        ctx.drawImage(accentHalo, pt.x - 28, pt.y - 16, 56, 32);
+        if (over) {
+          const e0 = Math.max(0, e - 0.38), p0 = arcPt(e0), pm = arcPt((e0 + e) * 0.5);
+          ctx.globalAlpha = alpha * env * 0.52;
+          ctx.strokeStyle = th.light || th.glow;
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.quadraticCurveTo(pm.x, pm.y - 4, pt.x, pt.y);
+          ctx.stroke();
+        } else {
+          const tr = arcPt(Math.max(0, e - 0.18));
+          ctx.globalAlpha = alpha * env * 0.36;
+          ctx.drawImage(halo, tr.x - 20, tr.y - 12, 40, 24);
+        }
+      } else if (w.kind === 'save') {
+        const b = Math.pow(env, 1.25);
+        ctx.globalAlpha = alpha * b * (over ? 0.24 : 0.58);
+        ctx.fillStyle = warmGrad;
+        ctx.fill(well);
+        if (over) {
+          const c = kbPoint(0.5, 0.48);
+          ctx.globalAlpha = alpha * b * 0.22;
+          ctx.drawImage(warmHalo, c.x - 74, c.y - 28, 148, 56);
+        }
+      } else if (w.kind === 'paste') {
+        const r = 8 + e * 30;
+        ctx.globalAlpha = alpha * (1 - p) * (over ? 0.34 : 0.72);
+        ctx.drawImage(ringLight, w.x - r, w.y - r * 0.68, r * 2, r * 1.36);
+      } else if (w.kind === 'bksp') {
+        const r = lerp(24, 8, e);
+        ctx.globalAlpha = alpha * (1 - p) * 0.5 * scale;
+        ctx.drawImage(accentHalo, w.x - r, w.y - r * 0.75, r * 2, r * 1.5);
+      } else if (w.kind === 'tab') {
+        const u = w.dir > 0 ? lerp(0.12, 0.94, e) : lerp(0.94, 0.12, e);
+        const pt = keyPoint(u, 0.52);
+        ctx.globalAlpha = alpha * env * 0.5 * scale;
+        ctx.drawImage(halo, pt.x - 28, pt.y - 8, 56, 16);
+      } else if (w.kind === 'arrow') {
+        const r = 15 + env * 5;
+        ctx.globalAlpha = alpha * env * 0.55 * scale;
+        ctx.drawImage(accentHalo, w.x + w.dx * 5 - r, w.y + w.dy * 3 - r * 0.75, r * 2, r * 1.5);
+      }
+    }
   }
 
   function drawKeyboardLight(ctx, st, cache, transform) {
-    const { th, well, light, halo, outerGlow, active } = cache;
-    if (th.effect === 'none' && !active.length) return;
+    const { th, well, light, halo, outerGlow, active, flowGrad } = cache;
+    const waves = st.kbWaves || [];
+    const flow = st.flow || 0;
+    if (th.effect === 'none' && !active.length && !waves.length && flow <= 0.01) return;
     const alpha = ctx.globalAlpha;
     const pulse = th.effect === 'breathe' ? (1 - Math.cos(st.t * (2 * Math.PI / 3.5))) / 2 : 0;
     ctx.save();
     if (outerGlow) {
       ctx.resetTransform();
-      ctx.globalAlpha = alpha * (th.effect === 'rgb' ? 0.47 : 0.025 + 0.35 * pulse);
+      ctx.globalAlpha = Math.min(1, alpha * ((th.effect === 'rgb' ? 0.47 : 0.025 + 0.35 * pulse) + flow * 0.16));
       ctx.drawImage(outerGlow.canvas, outerGlow.x + transform.e, outerGlow.y + transform.f);
       ctx.setTransform(transform);
     }
     ctx.clip(well);
     if (th.effect === 'breathe') {
-      ctx.globalAlpha = alpha * (0.10 + 0.75 * pulse);
+      ctx.globalAlpha = Math.min(1, alpha * (0.10 + 0.75 * pulse + flow * 0.12));
       ctx.fillStyle = light;
       ctx.fill(well);
     } else if (th.effect === 'rgb') {
       const { left, right } = KB_BOUNDS;
       const { wellTop, wellBottom } = cache;
       const cycle = light.width / 2;
-      ctx.globalAlpha = alpha * 0.78;
+      ctx.globalAlpha = Math.min(1, alpha * (0.78 + flow * 0.14));
       ctx.drawImage(light, (st.t * cycle / 5) % cycle, 0, cycle, light.height, left, wellTop, right - left, wellBottom - wellTop);
+    }
+    if (flow > 0.22) {
+      const fg = clamp((flow - 0.22) / 0.78, 0, 1);
+      ctx.globalAlpha = alpha * fg * 0.34 * (0.88 + 0.12 * Math.sin(st.t * 3.2));
+      ctx.fillStyle = flowGrad;
+      ctx.fill(well);
     }
 
     for (const k of active) {
@@ -452,9 +555,10 @@
       }
       const intensity = st.keysDown[k.name] ? Math.max(heat, HELD_GLOW) : heat;
       const radius = 13;
-      ctx.globalAlpha = alpha * intensity * 0.70;
+      ctx.globalAlpha = Math.min(1, alpha * intensity * (0.70 + flow * 0.22));
       ctx.drawImage(halo, k.x - radius, k.y - radius, radius * 2, radius * 2);
     }
+    if (waves.length) drawWavePass(ctx, waves, cache, alpha, false);
     ctx.restore();
   }
 
@@ -496,7 +600,14 @@
     ctx.drawImage(caps, x + m.e, y + m.f);
     ctx.restore();
 
-    for (const k of active) drawKey(ctx, k, st.keyHeat[k.name] || 0, st.keysDown[k.name]);
+    const flow = st.flow || 0;
+    for (const k of active) drawKey(ctx, k, st.keyHeat[k.name] || 0, st.keysDown[k.name], flow);
+    if (st.kbWaves?.length) {
+      ctx.save();
+      ctx.clip(kbCache.well);
+      drawWavePass(ctx, st.kbWaves, kbCache, ctx.globalAlpha, true);
+      ctx.restore();
+    }
     ctx.restore();
   }
 

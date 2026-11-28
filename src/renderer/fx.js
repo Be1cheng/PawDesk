@@ -13,7 +13,9 @@
     (t) => mixColor(color, RGB_STOPS[(i + 1) % RGB_STOPS.length], t),
   ));
   const capSprites = new Map();
+  const orbSprites = new Map();
   let capMeasure, ringSprite, petalSprite, cupSprite, deskFishSprite, treatSprites;
+  const ORB_POP = 0.24, ORB_LIFE = 3, ORB_FADE = 0.35, ORB_DROP = 0.16;
 
   function mixColor(a, b, t) {
     const from = parseInt(a.slice(1), 16), to = parseInt(b.slice(1), 16);
@@ -185,8 +187,43 @@
     }
   }
 
+  function makeOrbSprite(color) {
+    const col = /^#[0-9a-f]{6}$/i.test(color) ? color : '#ffdaab';
+    const ctx = capContext(24, 24);
+    ctx.translate(12, 12);
+    const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, 11);
+    halo.addColorStop(0, col + 'cc'); halo.addColorStop(0.55, col + '44'); halo.addColorStop(1, col + '00');
+    S.ell(ctx, 0, 0, 11, 11); ctx.fillStyle = halo; ctx.fill();
+    const core = ctx.createRadialGradient(-1.3, -1.5, 0.6, 0, 0, 4.8);
+    core.addColorStop(0, '#ffffff'); core.addColorStop(0.55, mixColor('#ffffff', col, 0.38)); core.addColorStop(1, col);
+    S.ell(ctx, 0, 0, 4.7, 4.7); ctx.fillStyle = core; ctx.fill();
+    ctx.strokeStyle = mixColor(col, LINE, 0.28); ctx.lineWidth = 0.85; ctx.stroke();
+    S.ell(ctx, -1.4, -1.5, 1.35, 1.05, -0.45); ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fill();
+    return ctx.canvas;
+  }
+
+  function orbSprite(color) {
+    const key = color || '#ffdaab';
+    let s = orbSprites.get(key);
+    if (!s) {
+      s = makeOrbSprite(key);
+      if (orbSprites.size >= 12) orbSprites.delete(orbSprites.keys().next().value);
+      orbSprites.set(key, s);
+    }
+    return s;
+  }
+
+  function clipOrbPos(o, R) {
+    const rx = R.hx + o.ox, ry = R.hy + o.oy;
+    if (o.age < ORB_POP) {
+      const u = o.age / ORB_POP, e = 1 - (1 - u) ** 3;
+      return { x: S.lerp(o.x0, rx, e), y: S.lerp(o.y0, ry, e) - Math.sin(u * Math.PI) * 24 };
+    }
+    return { x: rx, y: ry };
+  }
+
   class FX {
-    constructor() { this.parts = []; this.caps = []; this.prop = null; }
+    constructor() { this.parts = []; this.caps = []; this.prop = null; this.clipOrb = null; }
 
     /* ---------- keycaps flying out of the keyboard */
     cap(label, x, y, accent, th, delay = 0) {
@@ -221,6 +258,26 @@
     /* ---------- desk props (e.g. the water-break glass) */
     setProp(kind, life = 14, x = 44, y = 262) { this.prop = { kind, age: 0, life, x, y, gone: 0 }; }
 
+    /* ---------- clipboard light orb (Ctrl+C -> Ctrl+V): static while resting to keep idle FPS low */
+    setClipOrb(x0, y0, color) {
+      this.clipOrb = { x0, y0, ox: 56, oy: -54, age: 0, life: ORB_LIFE, color: color || '#ffdaab', drop: null };
+    }
+
+    dropClipOrb(tx, ty, R, th, onLand) {
+      const o = this.clipOrb;
+      if (!o || o.drop || !R) return false;
+      const pos = clipOrbPos(o, R);
+      o.drop = { sx: pos.x, sy: pos.y, tx, ty, age: 0, dur: ORB_DROP, color: th?.light || th?.glow || o.color, accent: th?.accent || '#ffe066', onLand };
+      return true;
+    }
+
+    clearClipOrb() { this.clipOrb = null; }
+
+    clipOrbMoving() {
+      const o = this.clipOrb;
+      return !!o && (o.age < ORB_POP || !!o.drop);
+    }
+
     update(dt) {
       for (const c of this.caps) c.age += dt;
       while (this.caps.length && this.caps[0].age >= CAP_LIFE) this.caps.shift();
@@ -239,6 +296,23 @@
         const pr = this.prop; pr.age += dt;
         if (pr.gone > 0) { pr.gone += dt; if (pr.gone > 0.5) this.prop = null; }
         else if (pr.age > pr.life) pr.gone = 0.001;
+      }
+      if (this.clipOrb) {
+        const o = this.clipOrb;
+        if (o.drop) {
+          o.drop.age += dt;
+          if (o.drop.age >= o.drop.dur) {
+            const { tx, ty, color, accent, onLand } = o.drop;
+            this.emit('ring', tx, ty, { vx: 0, vy: 0, size: 5, life: 0.34, color });
+            this.emit('spark', tx - 6, ty - 3, { vx: -22, vy: -34, g: 70, size: 3.6, life: 0.44, color });
+            this.emit('spark', tx + 6, ty - 3, { vx: 22, vy: -38, g: 70, size: 3.2, life: 0.44, color: accent });
+            this.clipOrb = null;
+            if (onLand) onLand();
+          }
+        } else {
+          o.age += dt;
+          if (o.age >= o.life) this.clipOrb = null;
+        }
       }
     }
 
@@ -390,7 +464,7 @@
           case 'fish': drawTreat(ctx, p.size, p.tailWag); break;
           case 'ring': { // click ripple
             const r = p.size * (1 + age * 6);
-            ctx.globalAlpha *= 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6;
+            ctx.globalAlpha *= 0.8; ctx.strokeStyle = p.color || '#ffffff'; ctx.lineWidth = 1.6;
             ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
             break;
           }
@@ -403,6 +477,34 @@
         }
         ctx.restore();
       }
+      this.drawClipOrb(ctx, R);
+    }
+
+    drawClipOrb(ctx, R) {
+      const o = this.clipOrb;
+      if (!o || !R) return;
+      let x, y, sc = 1, a = 1;
+      if (o.drop) {
+        const u = Math.min(1, o.drop.age / o.drop.dur);
+        x = S.lerp(o.drop.sx, o.drop.tx, u);
+        y = S.lerp(o.drop.sy, o.drop.ty, u * u) - Math.sin(u * Math.PI) * 14;
+        sc = 1 - u * 0.2;
+      } else {
+        const pos = clipOrbPos(o, R);
+        x = pos.x; y = pos.y;
+        if (o.age < ORB_POP) {
+          const u = o.age / ORB_POP, e = 1 - (1 - u) ** 3;
+          sc = 0.35 + 0.65 * e + Math.sin(u * Math.PI) * 0.16;
+          a = Math.min(1, u * 3);
+        } else if (o.life - o.age < ORB_FADE) {
+          a = Math.max(0, (o.life - o.age) / ORB_FADE);
+        }
+      }
+      if (a <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha *= a;
+      drawCapSprite(ctx, orbSprite(o.color), x, y, sc);
+      ctx.restore();
     }
   }
 

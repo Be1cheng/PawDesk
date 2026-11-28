@@ -67,14 +67,61 @@
     });
   }
 
-  // space and enter sound a touch deeper and fuller than letter keys
+  // space and enter sound a touch deeper and fuller than letter keys; backspace slightly crisper
   const KEY_VOICING = {
     down: { set: 'down', rate: 1, gain: 1 },
     up: { set: 'up', rate: 1, gain: 1 },
     spaceDown: { set: 'down', rate: 0.86, gain: 1.1 },
     spaceUp: { set: 'up', rate: 0.88, gain: 1.1 },
     enterDown: { set: 'down', rate: 0.92, gain: 1.05 },
+    bkspDown: { set: 'down', rate: 1.12, gain: 0.82 },
   };
+  const SPECIAL_COOL = { enter: 600, copy: 500, paste: 400, undo: 800, tab: 300, save: 1000 };
+  const lastSpecial = {};
+
+  function playSpecial(kind) {
+    if (!opts.keys || opts.volume <= 0) return;
+    const cool = SPECIAL_COOL[kind];
+    if (!cool) return;
+    const now = performance.now();
+    if (now - (lastSpecial[kind] || 0) < cool) return;
+    lastSpecial[kind] = now;
+    const a = ctx(kind === 'save' ? 0.2 : 0.12), t = a.currentTime;
+    const o = a.createOscillator(), g = a.createGain();
+    o.onended = () => { o.disconnect(); g.disconnect(); };
+    o.connect(g).connect(master);
+    if (kind === 'enter') {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(740, t); o.frequency.exponentialRampToValueAtTime(880, t + 0.06);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.075, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      o.start(t); o.stop(t + 0.095);
+    } else if (kind === 'copy') {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(780, t); o.frequency.exponentialRampToValueAtTime(1180, t + 0.065);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.07, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+      o.start(t); o.stop(t + 0.085);
+    } else if (kind === 'paste') {
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.055);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.095, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.068);
+      o.start(t); o.stop(t + 0.072);
+    } else if (kind === 'undo') {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(680, t); o.frequency.exponentialRampToValueAtTime(330, t + 0.085);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.075, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+      o.start(t); o.stop(t + 0.1);
+    } else if (kind === 'tab') {
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(960, t); o.frequency.exponentialRampToValueAtTime(1320, t + 0.038);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.055, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+      o.start(t); o.stop(t + 0.052);
+    } else if (kind === 'save') {
+      o.type = 'sine';
+      o.frequency.setValueAtTime(660, t); o.frequency.setValueAtTime(880, t + 0.055);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.065, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.start(t); o.stop(t + 0.185);
+    }
+  }
 
   function playKey(kind) {
     if (!opts.keys || opts.volume <= 0 || freeKeyVoices?.length === 0) return;
@@ -110,10 +157,13 @@
       else if (purrWant > 0) { purrWant = Math.min(1, opts.volume * 0.55); purrEl.volume = purrWant; }
     },
     key(kind) {
-      playKey(kind === 'spaceDown' || kind === 'enterDown' ? kind : 'down');
+      playKey(kind === 'spaceDown' || kind === 'enterDown' || kind === 'bkspDown' ? kind : 'down');
     },
     keyUp(kind) {
       playKey(kind === 'spaceUp' ? kind : 'up');
+    },
+    special(kind) {
+      playSpecial(kind);
     },
     // real kitten meows (CC0 recordings); each play is pitched a little differently so it never sounds canned
     meow(kind = 'normal') {
