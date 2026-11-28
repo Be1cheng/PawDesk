@@ -857,9 +857,10 @@
   const ease = (u) => 1 - (1 - u) * (1 - u);
   const GROOM_DURATION = 2.8;
 
-  // Exposure boundaries on the 60 Hz drawing sheet. The rig and the two end drawings get three ticks.
-  const liftPoses = [[3, 'ib1'], [6, 'lift1'], [8, 'ib2'], [10, 'mid'], [12, 'ib3'], [14, 'lift3'], [16, 'ib4'], [19, 'cover']];
-  const LIFT_END = liftPoses[0][0] / 60, COVER_START = liftPoses.at(-1)[0] / 60, COVER_END = COVER_START + 2 / 60;
+  // Exposure boundaries on the 60 Hz drawing sheet: a quick, shy "whoosh" (rig lift 67 ms, chin 50 ms, then the
+  // paws land on the eyes with a soft squash). Fast actions read as snappy, not as missing in-betweens.
+  const liftPoses = [[4, 'mid'], [7, 'cover']];
+  const LIFT_END = liftPoses[0][0] / 60, COVER_START = liftPoses.at(-1)[0] / 60, COVER_END = COVER_START + 8 / 60;
   const TICK_SLOP = 0.0002; // rAF timestamps are rounded to a fraction of a millisecond
   const coverTick = (elapsed) => Math.floor((elapsed + TICK_SLOP) * 60);
   function phaseAt(t) {
@@ -903,7 +904,7 @@
     else if (nextCoverPeek === Infinity) nextCoverPeek = t + 4;
     else if (t >= nextCoverPeek - TICK_SLOP) {
       const peekTick = coverTick(t - nextCoverPeek);
-      if (peekTick < 19) st.coverPose = peekTick < 3 || peekTick >= 16 ? 'ib4' : 'lift3';
+      if (peekTick < 18) st.coverPose = 'mid'; // a short peek: paws drop to the chin, eyes stay shut
       else nextCoverPeek += rnd(6, 9);
     }
     if (st.shyV || st.shyNod) {
