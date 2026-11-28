@@ -22,7 +22,7 @@ const MENU_W = 276;
 const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
-  'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
+  'showKeycaps', 'keycapLetters', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
   'reminders', 'alwaysOnTop', 'privacy', 'autoPrivacy', 'paused', 'checkUpdates',
 ];
 const DEV = !app.isPackaged && process.argv.includes('--dev');
@@ -589,6 +589,17 @@ function trackCtrl(e, down) {
 }
 
 let lastWheel = -Infinity;
+// Letters, digits and symbols are what spell out text (and passwords). Unless the user turns on letters on
+// the keycaps, they leave the main process as anonymous presses; a held Ctrl / Alt / Win shortcut is shown.
+const CHAR_KEY = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote|IntlBackslash|IntlRo|IntlYen)$/;
+const SHORTCUT_MOD = /^(?:Ctrl|Alt|Meta)(?:Right)?$/;
+const softDown = new Set();
+function softMask(name) {
+  if (settings.get('keycapLetters') || !CHAR_KEY.test(name)) return false;
+  for (const code of held.keys()) if (SHORTCUT_MOD.test(keyNames[code] || '')) return false;
+  return true;
+}
+
 const inputHandlers = {
   kd(e) {
     const name = keyNames[e.keycode] || 'Unknown';
@@ -602,7 +613,10 @@ const inputHandlers = {
     if (prev !== undefined && tick - prev < 1100) return;
     if (now - lastKeyAt > 5 * 60 * 1000) typingSince = now;
     lastKeyAt = now;
-    const packet = { t: 'kd', name: mask ? 'Hidden' : name };
+    const soft = !mask && softMask(name);
+    if (soft) softDown.add(e.keycode);
+    const packet = { t: 'kd', name: mask || soft ? 'Hidden' : name };
+    if (soft) packet.soft = true;
     if (mask !== 'private') packet.kpm = stats.key(now);
     if (mask === 'pending') packet.pending = true;
     send('input', packet);
@@ -612,7 +626,9 @@ const inputHandlers = {
     const mask = inputPrivacy.key(e.keycode, name, false, held.has(e.keycode));
     if (!mask) trackCtrl(e, false);
     held.delete(e.keycode);
-    const packet = { t: 'ku', name: mask ? 'Hidden' : name };
+    const soft = softDown.delete(e.keycode);
+    const packet = { t: 'ku', name: mask || soft ? 'Hidden' : name };
+    if (soft) packet.soft = true;
     if (mask === 'pending') packet.pending = true;
     send('input', packet);
   },
@@ -712,7 +728,7 @@ function pickSettings(keys) {
 }
 
 function petSettings() {
-  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'privacy', 'paused',
+  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'keycapLetters', 'privacy', 'paused',
     'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough']), opacity: opacityPreview ?? settings.get('opacity') };
 }
 

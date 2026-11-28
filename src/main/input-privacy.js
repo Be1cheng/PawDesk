@@ -261,6 +261,9 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
     let mask = null;
     if (manual) mask = 'hidden';
     else if (automatic && verdict === 'private' && (now < holdUntil || now < freshUntil)) { privateKey(now); mask = 'private'; }
+    // A Ctrl / Alt / Win shortcut (Ctrl+C, Alt+Tab) is never typed text: show it even while the field is being
+    // checked. It still counts as a possible focus change for the keys after it.
+    else if (automatic && shortcuts.size && !hiddenDown.has(code)) mask = null;
     else if (automatic && (verdict !== 'public' || now >= freshUntil || (!down && !paired))) mask = 'pending';
     else if (on) mask = 'pending';
     // Never reveal the release of a masked press, including across a mode change.

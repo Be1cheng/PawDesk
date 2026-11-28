@@ -54,6 +54,7 @@
   // keys physically held right now: name -> time it went down (memory only)
   const heldKeys = new Map();
   const privateKeys = ['F', 'J', 'D', 'K'];
+  const LETTER_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM'.split('');
   const privatePresses = []; // FIFO: main sends the same name for every private key event
   let privateInput = false, coverPhase = 0, coverChangedAt = -Infinity, nextCoverPeek = Infinity;
   let coverRising = false, coverStartedAt = 0, coverFrom = 0;
@@ -189,7 +190,7 @@
     for (const cap in capHolders) { capHolders[cap].clear(); capUp(cap); }
     for (const p of st.paws) { p.held = false; p.key = null; }
   }
-  function pressKey(name, synthetic) {
+  function pressKey(name, synthetic, soft) {
     const t = now();
     wake(true);
     if (!streakStart || t - lastKeyT > 180) streakStart = t;
@@ -200,8 +201,9 @@
     }
     let privatePress;
     if (name === 'Hidden') {
-      name = privateKeys[privAlt++ % privateKeys.length];
-      privatePress = { name }; // distinct holder even when another press uses the same cap
+      // an anonymous letter lands on a random letter key; a fully private key on a few fixed home keys
+      name = soft ? LETTER_KEYS[Math.floor(Math.random() * LETTER_KEYS.length)] : privateKeys[privAlt++ % privateKeys.length];
+      privatePress = { name, soft }; // distinct holder even when another press uses the same cap
       privatePresses.push(privatePress);
     }
     const k = KB.keyFor(name);
@@ -223,15 +225,15 @@
     lastKeyPos = target; lastPaw = i; lastPawT = t;
     p.held = true; p.key = k.name;
     st.bob = 1.6;
-    // "A+B" only for keys really held together: modifiers that are down, or other keys held >150ms
-    // (fast typing overlaps keys by a few ms - those are separate presses, not a combo)
+    // Only a held modifier (Shift / Ctrl / Alt / Win) makes a combo like "Ctrl+C". Two letters never do:
+    // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
     for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
     if (settings.showKeycaps && name !== 'Unknown') {
-      let label = '•';
+      let label = privatePress?.soft && !settings.privacy ? '\u{1F43E}' : '•'; // a paw print for an anonymous letter
       if (!settings.privacy && !privatePress) {
         const combo = new Set();
         for (const [n, t0] of heldKeys) {
-          if (n !== name && (KB.MODIFIER_NAMES[n] || t - t0 > 0.15)) combo.add(KB.labelFor(n));
+          if (n !== name && KB.MODIFIER_NAMES[n]) combo.add(KB.labelFor(n));
         }
         combo.add(KB.labelFor(name));
         label = [...combo].join('+');
@@ -288,7 +290,7 @@
         }
         ctrlKeyPending = false;
         if (typeof e.kpm === 'number') kpm = e.kpm;
-        if (!e.pending) pressKey(e.name);
+        if (!e.pending) pressKey(e.name, false, !!e.soft);
         break;
       case 'ku':
         if (!e.pending) releaseKey(e.name);

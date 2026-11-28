@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS = {
   skin: 'siamese',
   kbTheme: 'latte',
   showKeycaps: true,
+  keycapLetters: false, // letters, digits and symbols show a paw print and land on a random key unless turned on
   privacy: false,
   autoPrivacy: true,
   paused: false,
