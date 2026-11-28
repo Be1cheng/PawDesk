@@ -763,3 +763,6 @@ h1 {
 
 .update-pill:hover { background: #fadbe4; }
 .update-pill[hidden] { display: none; }
+
+/* the privacy mode explains itself under the picker: let it wrap instead of cutting off */
+#privacy-mode-hint { white-space: normal; overflow: visible; padding-inline: 2px; }

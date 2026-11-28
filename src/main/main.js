@@ -23,7 +23,7 @@ const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
-  'reminders', 'alwaysOnTop', 'privacy', 'autoPrivacy', 'paused', 'checkUpdates',
+  'reminders', 'alwaysOnTop', 'paused', 'checkUpdates',
 ];
 const DEV = !app.isPackaged && process.argv.includes('--dev');
 const FADE_TEST = !app.isPackaged && process.env.PAWDESK_FADE_TEST === '1';
@@ -502,7 +502,7 @@ let pressedPet = false;
 function trackButton(button, down, event) {
   if (!Number.isInteger(button) || button < 1 || button > 5) return false;
   let check = false;
-  if (button === 1 && hookRunning && settings.get('autoPrivacy')) {
+  if (button === 1 && hookRunning && settings.get('privacyMode') === 'smart') {
     let overPet = !!drag;
     if (!overPet && winBounds && ignoring !== true) {
       const p = hookPoint(event), b = winBounds;
@@ -595,7 +595,7 @@ const CHAR_KEY = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)
 const SHORTCUT_MOD = /^(?:Ctrl|Alt|Meta)(?:Right)?$/;
 const softDown = new Set();
 function softMask(name) {
-  if (settings.get('keycapStyle') === 'keys' || !CHAR_KEY.test(name)) return false;
+  if (settings.get('privacyMode') !== 'stream' || !CHAR_KEY.test(name)) return false;
   // A modifier counts only while it is really down: Windows repeats a held key, so a press or repeat within
   // the last 1.1 s proves it. A lost key-up can never turn later letters into a visible "shortcut".
   const tick = performance.now();
@@ -731,8 +731,9 @@ function pickSettings(keys) {
 }
 
 function petSettings() {
-  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'keycapStyle', 'privacy', 'paused',
-    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity') };
+  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'paused',
+    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity'),
+    privacy: false, keycapStyle: settings.get('privacyMode') === 'stream' ? settings.get('streamStyle') : 'keys' };
 }
 
 function pushSettings(data = petSettings()) {
@@ -767,7 +768,6 @@ function setHoverFade(mode) {
 
 function toggleSetting(key) {
   settings.set(key, !settings.get(key));
-  if (key === 'autoPrivacy' || key === 'privacy') inputPrivacy.configure(settings.get('autoPrivacy'), settings.get('privacy'));
   if (key === 'alwaysOnTop' && win) win.setAlwaysOnTop(settings.get(key), 'screen-saver');
   if (key === 'lockThrough') {
     ignoring = null; setIgnore(true);
@@ -1158,12 +1158,17 @@ function setMenuSetting({ key, value, preview }) {
     case 'hoverFade':
       setHoverFade(value);
       return;
-    case 'keycapStyle':
-      if (!['keys', 'icons', 'meow'].includes(value) || settings.get(key) === value) return;
+    case 'privacyMode':
+    case 'streamStyle': {
+      const allowed = key === 'privacyMode' ? ['off', 'smart', 'stream'] : ['icons', 'meow'];
+      if (!allowed.includes(value) || settings.get(key) === value) return;
       settings.set(key, value);
+      // smart watches for password fields; stream never shows typed text, so it needs no detection
+      inputPrivacy.configure(settings.get('privacyMode') === 'smart', false);
       softDown.clear();
       pushSettings();
       return;
+    }
     case 'peekStyle':
       if (normalizePeekStyle(value) !== value || settings.get(key) === value) return;
       settings.set(key, value);
@@ -1275,7 +1280,7 @@ function setupIpc() {
   ipcMain.handle('get-settings', (e) => {
     if (fromPet(e)) return petSettings();
     if (!fromMenu(e)) return null;
-    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle', 'keycapStyle']),
+    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle', 'privacyMode', 'streamStyle']),
       autoStart, update: updater ? { ...updater.state } : null };
   });
 }
@@ -1309,7 +1314,7 @@ app.whenReady().then(() => {
   settings = new JsonStore(file, defaults);
   const raw = settings.data;
   settings.data = normalizeSettings(raw, defaults);
-  inputPrivacy.configure(settings.get('autoPrivacy'), settings.get('privacy'));
+  inputPrivacy.configure(settings.get('privacyMode') === 'smart', false);
   if (JSON.stringify(settings.data) !== JSON.stringify(raw)) settings.save();
   stats = new Stats(path.join(dir, 'stats.json'));
   const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });

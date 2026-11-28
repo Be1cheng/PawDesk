@@ -196,13 +196,27 @@
     selectHoverFade(mode);
     set('hoverFade', mode);
   });
-  const keycapStyles = document.querySelectorAll('[data-keycap-style]');
-  function selectKeycapStyle(style) {
-    for (const button of keycapStyles) button.setAttribute('aria-pressed', button.dataset.keycapStyle === style);
+  const privacyModes = document.querySelectorAll('[data-privacy-mode]');
+  const streamStyles = document.querySelectorAll('[data-stream-style]');
+  const streamStyleRow = document.getElementById('stream-style-row');
+  const privacyModeHint = document.getElementById('privacy-mode-hint');
+  const PRIVACY_HINTS = { off: 'privacyOffHint', smart: 'privacySmartHint', stream: 'privacyStreamHint' };
+  function selectPrivacyMode(mode) {
+    for (const button of privacyModes) button.setAttribute('aria-pressed', button.dataset.privacyMode === mode);
+    streamStyleRow.hidden = mode !== 'stream';
+    privacyModeHint.dataset.i18n = PRIVACY_HINTS[mode] || PRIVACY_HINTS.smart; // localize() re-reads it on language changes
+    privacyModeHint.textContent = PawI18n.t(lang)[privacyModeHint.dataset.i18n];
   }
-  for (const button of keycapStyles) button.addEventListener('click', () => {
-    selectKeycapStyle(button.dataset.keycapStyle);
-    set('keycapStyle', button.dataset.keycapStyle);
+  function selectStreamStyle(style) {
+    for (const button of streamStyles) button.setAttribute('aria-pressed', button.dataset.streamStyle === style);
+  }
+  for (const button of privacyModes) button.addEventListener('click', () => {
+    selectPrivacyMode(button.dataset.privacyMode);
+    set('privacyMode', button.dataset.privacyMode);
+  });
+  for (const button of streamStyles) button.addEventListener('click', () => {
+    selectStreamStyle(button.dataset.streamStyle);
+    set('streamStyle', button.dataset.streamStyle);
   });
   function selectPeekStyle(style) {
     for (const button of peekStyles) button.setAttribute('aria-pressed', button.dataset.peekStyle === style);
@@ -269,7 +283,8 @@
     localize();
     selectHoverFade(settings.hoverFade);
     selectPeekStyle(settings.peekStyle);
-    selectKeycapStyle(settings.keycapStyle || 'keys');
+    selectPrivacyMode(settings.privacyMode || 'smart');
+    selectStreamStyle(settings.streamStyle || 'icons');
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
     renderVolumeState();
     card.classList.remove('is-opening');

@@ -155,12 +155,20 @@
             <input type="checkbox" role="switch" data-setting="showKeycaps" aria-labelledby="keycaps-label" aria-describedby="keycaps-hint" />
             <span class="switch-hint" id="keycaps-hint" data-i18n="showKeycapsHint"></span>
           </label>
-          <div class="fade-row" id="keycap-style-row">
-            <span id="keycap-style-label" data-i18n="keycapStyle"></span>
-            <div class="fade-picker" role="group" aria-labelledby="keycap-style-label">
-              <button type="button" data-keycap-style="keys" data-i18n="keycapStyleKeys" aria-pressed="false"></button>
-              <button type="button" data-keycap-style="icons" data-i18n="keycapStyleIcons" data-i18n-title="keycapStyleHint" aria-pressed="false"></button>
-              <button type="button" data-keycap-style="meow" data-i18n="keycapStyleMeow" data-i18n-title="keycapStyleHint" aria-pressed="false"></button>
+          <div class="fade-row" id="privacy-mode-row">
+            <span id="privacy-mode-label" data-i18n="privacyMode"></span>
+            <div class="fade-picker" role="group" aria-labelledby="privacy-mode-label">
+              <button type="button" data-privacy-mode="off" data-i18n="privacyOff" aria-pressed="false"></button>
+              <button type="button" data-privacy-mode="smart" data-i18n="privacySmart" aria-pressed="false"></button>
+              <button type="button" data-privacy-mode="stream" data-i18n="privacyStream" aria-pressed="false"></button>
+            </div>
+            <span class="switch-hint" id="privacy-mode-hint" data-i18n="privacySmartHint"></span>
+          </div>
+          <div class="fade-row peek-style-row" id="stream-style-row" hidden>
+            <span id="stream-style-label" data-i18n="streamStyle"></span>
+            <div class="fade-picker" role="group" aria-labelledby="stream-style-label">
+              <button type="button" data-stream-style="icons" data-i18n="keycapStyleIcons" aria-pressed="false"></button>
+              <button type="button" data-stream-style="meow" data-i18n="keycapStyleMeow" aria-pressed="false"></button>
             </div>
           </div>
           <label class="switch-row">
@@ -199,16 +207,6 @@
                   <span id="top-label" data-i18n="alwaysOnTop"></span>
                   <input type="checkbox" role="switch" data-setting="alwaysOnTop" aria-labelledby="top-label" aria-describedby="top-hint" />
                   <span class="switch-hint" id="top-hint" data-i18n="alwaysOnTopHint"></span>
-                </label>
-                <label class="switch-row">
-                  <span id="privacy-label" data-i18n="menuPrivacy"></span>
-                  <input type="checkbox" role="switch" data-setting="privacy" aria-labelledby="privacy-label" aria-describedby="privacy-hint" />
-                  <span class="switch-hint" id="privacy-hint" data-i18n="privacyHint"></span>
-                </label>
-                <label class="switch-row">
-                  <span id="auto-privacy-label" data-i18n="autoPrivacy"></span>
-                  <input type="checkbox" role="switch" data-setting="autoPrivacy" aria-labelledby="auto-privacy-label" aria-describedby="auto-privacy-hint" />
-                  <span class="switch-hint" id="auto-privacy-hint" data-i18n="autoPrivacyHint"></span>
                 </label>
                 <label class="switch-row">
                   <span id="pause-label" data-i18n="pause"></span>

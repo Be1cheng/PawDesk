@@ -14,9 +14,8 @@ const DEFAULT_SETTINGS = {
   skin: 'siamese',
   kbTheme: 'latte',
   showKeycaps: true,
-  keycapStyle: 'keys', // keys | icons | meow: what letter keycaps show (icons / meow keep typed text off the screen)
-  privacy: false,
-  autoPrivacy: true,
+  privacyMode: 'smart', // off | smart (cover eyes on password fields) | stream (keycaps never show typed text)
+  streamStyle: 'icons', // icons | meow: what letter keycaps show in stream mode
   paused: false,
   showMouse: true,
   popMode: false,
@@ -62,7 +61,12 @@ function normalizeSettings(raw, defaults) {
   result.opacity = normalizeOpacity(raw.opacity);
   result.peekStyle = normalizePeekStyle(raw.peekStyle);
   if (['off', 'fade', 'peek'].includes(raw.hoverFade)) result.hoverFade = raw.hoverFade;
-  if (['keys', 'icons', 'meow'].includes(raw.keycapStyle)) result.keycapStyle = raw.keycapStyle;
+  if (['icons', 'meow'].includes(raw.streamStyle)) result.streamStyle = raw.streamStyle;
+  if (['off', 'smart', 'stream'].includes(raw.privacyMode)) result.privacyMode = raw.privacyMode;
+  else if (raw.privacy === true) result.privacyMode = 'stream'; // the older always-private mode
+  else if (['icons', 'meow'].includes(raw.keycapStyle)) { result.privacyMode = 'stream'; result.streamStyle = raw.keycapStyle; }
+  else if (raw.autoPrivacy === false) result.privacyMode = 'off';
+  delete result.privacy; delete result.autoPrivacy; delete result.keycapStyle;
   result.lastHoverFade = raw.lastHoverFade === 'peek' || result.hoverFade === 'peek' ? 'peek' : 'fade';
   if (raw.lang === 'en' || raw.lang === 'zh') result.lang = raw.lang;
   if (typeof raw.kbTheme === 'string' && Object.hasOwn(t(result.lang).kbThemes, raw.kbTheme)) result.kbTheme = raw.kbTheme;
