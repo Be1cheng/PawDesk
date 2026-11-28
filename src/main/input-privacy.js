@@ -253,8 +253,11 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
   function key(code, name, down, paired) {
     const now = performance.now();
     if (automatic && !manual && !closed) {
-      if (/^(?:Ctrl|Alt|Meta)(?:Right)?$/.test(name)) {
+      if (/^(?:Ctrl|Meta)(?:Right)?$/.test(name)) {
         if (down) shortcuts.add(code); else shortcuts.delete(code);
+      }
+      if (/^Alt(?:Right)?$/.test(name)) { // AltGr and Alt + numpad codes type text: never a visible shortcut
+        if (down) alts.add(code); else alts.delete(code);
       }
       if (down) checkDown(name, now);
     }
@@ -263,7 +266,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
     else if (automatic && verdict === 'private' && (now < holdUntil || now < freshUntil)) { privateKey(now); mask = 'private'; }
     // A Ctrl / Alt / Win shortcut (Ctrl+C, Alt+Tab) is never typed text: show it even while the field is being
     // checked. It still counts as a possible focus change for the keys after it.
-    else if (automatic && shortcuts.size && !hiddenDown.has(code)) mask = null;
+    else if (automatic && shortcuts.size && !alts.size && !hiddenDown.has(code)) mask = null;
     else if (automatic && (verdict !== 'public' || now >= freshUntil || (!down && !paired))) mask = 'pending';
     else if (on) mask = 'pending';
     // Never reveal the release of a masked press, including across a mode change.
