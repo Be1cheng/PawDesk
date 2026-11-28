@@ -196,6 +196,14 @@
     selectHoverFade(mode);
     set('hoverFade', mode);
   });
+  const keycapStyles = document.querySelectorAll('[data-keycap-style]');
+  function selectKeycapStyle(style) {
+    for (const button of keycapStyles) button.setAttribute('aria-pressed', button.dataset.keycapStyle === style);
+  }
+  for (const button of keycapStyles) button.addEventListener('click', () => {
+    selectKeycapStyle(button.dataset.keycapStyle);
+    set('keycapStyle', button.dataset.keycapStyle);
+  });
   function selectPeekStyle(style) {
     for (const button of peekStyles) button.setAttribute('aria-pressed', button.dataset.peekStyle === style);
   }
@@ -261,6 +269,7 @@
     localize();
     selectHoverFade(settings.hoverFade);
     selectPeekStyle(settings.peekStyle);
+    selectKeycapStyle(settings.keycapStyle || 'keys');
     for (const input of switches) input.checked = !!settings[input.dataset.setting];
     renderVolumeState();
     card.classList.remove('is-opening');

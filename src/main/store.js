@@ -14,7 +14,7 @@ const DEFAULT_SETTINGS = {
   skin: 'siamese',
   kbTheme: 'latte',
   showKeycaps: true,
-  keycapLetters: false, // letters, digits and symbols show a paw print and land on a random key unless turned on
+  keycapStyle: 'keys', // keys | icons | meow: what letter keycaps show (icons / meow keep typed text off the screen)
   privacy: false,
   autoPrivacy: true,
   paused: false,
@@ -62,6 +62,7 @@ function normalizeSettings(raw, defaults) {
   result.opacity = normalizeOpacity(raw.opacity);
   result.peekStyle = normalizePeekStyle(raw.peekStyle);
   if (['off', 'fade', 'peek'].includes(raw.hoverFade)) result.hoverFade = raw.hoverFade;
+  if (['keys', 'icons', 'meow'].includes(raw.keycapStyle)) result.keycapStyle = raw.keycapStyle;
   result.lastHoverFade = raw.lastHoverFade === 'peek' || result.hoverFade === 'peek' ? 'peek' : 'fade';
   if (raw.lang === 'en' || raw.lang === 'zh') result.lang = raw.lang;
   if (typeof raw.kbTheme === 'string' && Object.hasOwn(t(result.lang).kbThemes, raw.kbTheme)) result.kbTheme = raw.kbTheme;

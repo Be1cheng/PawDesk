@@ -55,6 +55,23 @@
   const heldKeys = new Map();
   const privateKeys = ['F', 'J', 'D', 'K'];
   const LETTER_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM'.split('');
+  // Stand-ins for letters in the icon / meow keycap styles: random, so they say nothing about the key.
+  const ICONS = {
+    latte: ['\u{1F43E}', '\u{1F41F}', '❤', '⭐', '☁', '♪', '☕', '\u{1F36A}'],
+    breathe: ['❄', '\u{1F4A7}', '☁', '⭐', '\u{1F43E}', '\u{1F41F}', '♪', '✨'],
+    rgb: ['✨', '⭐', '⚡', '\u{1F308}', '\u{1F43E}', '❤', '♪', '\u{1F48E}'],
+    reactive: ['\u{1F4AB}', '✨', '\u{1F43E}', '⭐', '\u{1F41F}', '❤', '♪', '\u{1F4A5}'],
+    retro: ['✦', '♪', '❦', '★', '⁂', '☘', '\u{1F43E}', '✉'],
+    sakura: ['\u{1F338}', '\u{1F33A}', '\u{1F380}', '\u{1F497}', '\u{1F43E}', '\u{1F338}', '✨', '\u{1F496}'],
+  };
+  const MEOW = { zh: ['喵', '咪', '呜', '呼', '嗷', '喵~', '咪咪', '喵呜'], en: ['meow', 'mew', 'mrr', 'purr', 'nya', 'mrow', 'prr', 'mew~'] };
+  let lastSoft = '';
+  function softLabel() {
+    const set = settings.keycapStyle === 'meow' ? MEOW[settings.lang === 'en' ? 'en' : 'zh'] : ICONS[settings.kbTheme] || ICONS.latte;
+    let pick;
+    do pick = set[Math.floor(Math.random() * set.length)]; while (set.length > 1 && pick === lastSoft); // no twin in a row
+    return (lastSoft = pick);
+  }
   const privatePresses = []; // FIFO: main sends the same name for every private key event
   let privateInput = false, coverPhase = 0, coverChangedAt = -Infinity, nextCoverPeek = Infinity;
   let coverRising = false, coverStartedAt = 0, coverFrom = 0;
@@ -229,7 +246,7 @@
     // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
     for (const [n, t0] of heldKeys) if (t - t0 > 4) heldKeys.delete(n); // a lost key-up must not stick
     if (settings.showKeycaps && name !== 'Unknown') {
-      let label = privatePress?.soft && !settings.privacy ? '\u{1F43E}' : '•'; // a paw print for an anonymous letter
+      let label = privatePress?.soft && !settings.privacy ? softLabel() : '•'; // a cute stand-in for an anonymous letter
       if (!settings.privacy && !privatePress) {
         const combo = new Set();
         for (const [n, t0] of heldKeys) {

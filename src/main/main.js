@@ -22,7 +22,7 @@ const MENU_W = 276;
 const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
-  'showKeycaps', 'keycapLetters', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
+  'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
   'reminders', 'alwaysOnTop', 'privacy', 'autoPrivacy', 'paused', 'checkUpdates',
 ];
 const DEV = !app.isPackaged && process.argv.includes('--dev');
@@ -589,14 +589,17 @@ function trackCtrl(e, down) {
 }
 
 let lastWheel = -Infinity;
-// Letters, digits and symbols are what spell out text (and passwords). Unless the user turns on letters on
-// the keycaps, they leave the main process as anonymous presses; a held Ctrl / Alt / Win shortcut is shown.
+// Letters, digits and symbols are what spell out text (and passwords). With the icon or meow keycap style
+// they leave the main process as anonymous presses; a held Ctrl / Alt / Win shortcut is still shown.
 const CHAR_KEY = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote|IntlBackslash|IntlRo|IntlYen)$/;
 const SHORTCUT_MOD = /^(?:Ctrl|Alt|Meta)(?:Right)?$/;
 const softDown = new Set();
 function softMask(name) {
-  if (settings.get('keycapLetters') || !CHAR_KEY.test(name)) return false;
-  for (const code of held.keys()) if (SHORTCUT_MOD.test(keyNames[code] || '')) return false;
+  if (settings.get('keycapStyle') === 'keys' || !CHAR_KEY.test(name)) return false;
+  // A modifier counts only while it is really down: Windows repeats a held key, so a press or repeat within
+  // the last 1.1 s proves it. A lost key-up can never turn later letters into a visible "shortcut".
+  const tick = performance.now();
+  for (const [code, at] of held) if (tick - at < 1100 && SHORTCUT_MOD.test(keyNames[code] || '')) return false;
   return true;
 }
 
@@ -728,8 +731,8 @@ function pickSettings(keys) {
 }
 
 function petSettings() {
-  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'keycapLetters', 'privacy', 'paused',
-    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough']), opacity: opacityPreview ?? settings.get('opacity') };
+  return { ...pickSettings(['hoverFade', 'peekStyle', 'skin', 'kbTheme', 'showKeycaps', 'keycapStyle', 'privacy', 'paused',
+    'showMouse', 'popMode', 'soundMeow', 'soundKeys', 'volume', 'lockThrough', 'lang']), opacity: opacityPreview ?? settings.get('opacity') };
 }
 
 function pushSettings(data = petSettings()) {
@@ -1155,6 +1158,12 @@ function setMenuSetting({ key, value, preview }) {
     case 'hoverFade':
       setHoverFade(value);
       return;
+    case 'keycapStyle':
+      if (!['keys', 'icons', 'meow'].includes(value) || settings.get(key) === value) return;
+      settings.set(key, value);
+      softDown.clear();
+      pushSettings();
+      return;
     case 'peekStyle':
       if (normalizePeekStyle(value) !== value || settings.get(key) === value) return;
       settings.set(key, value);
@@ -1266,7 +1275,7 @@ function setupIpc() {
   ipcMain.handle('get-settings', (e) => {
     if (fromPet(e)) return petSettings();
     if (!fromMenu(e)) return null;
-    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle']),
+    return { ...pickSettings([...MENU_TOGGLES, 'kbTheme', 'scale', 'opacity', 'volume', 'lang', 'hoverFade', 'peekStyle', 'keycapStyle']),
       autoStart, update: updater ? { ...updater.state } : null };
   });
 }
