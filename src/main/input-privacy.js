@@ -38,7 +38,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
   let verdict = 'pending', confirming = false, wanted, nontextFresh = SHARED_FRESH;
   let lastResult, lastProactive = -Infinity, coverUntil = 0;
   let sticky = [], blockedFocus, crashes = 0, spawnAt = 0;
-  const retiring = new Set(), failures = new Map(), hiddenDown = new Map(), shortcuts = new Set();
+  const retiring = new Set(), failures = new Map(), hiddenDown = new Map(), shortcuts = new Set(), alts = new Set();
 
   function publish(next) {
     if (next !== on) { on = next; onChange(on); }
@@ -286,7 +286,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
     lastResult = null;
     if (!automatic || manual) {
       retire();
-      shortcuts.clear();
+      shortcuts.clear(); alts.clear();
       crashes = spawnAt = 0;
       clearCover();
     }
@@ -296,7 +296,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
     focus = lastResult = null;
     clearCover();
     hiddenDown.clear();
-    shortcuts.clear();
+    shortcuts.clear(); alts.clear();
   }
   function close() {
     closed = true;
