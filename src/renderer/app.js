@@ -227,7 +227,14 @@
       fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2, KB.THEMES[settings.kbTheme], p.strike ? p.strike.dur : 0);
     }
     if (!synthetic && !privatePress) heldKeys.set(name, t);
-    A.key(k.accent || k.mod);
+    if (settings.soundKeys) {
+      let kind = 'down';
+      if (!privatePress && !settings.privacy) {
+        if (name === 'Space') kind = 'spaceDown';
+        if (name === 'Enter' || name === 'NumpadEnter') kind = 'enterDown';
+      }
+      A.key(kind);
+    }
     if (settings.popMode) { T.pop = t + 0.2; A.pop(); }
     if (!streakStart || t - lastKeyT > 180) streakStart = t;
     lastKeyT = t;
@@ -239,6 +246,7 @@
     if (name === 'Backspace') { backspaces.push(t); prune(backspaces, 3); if (backspaces.length >= 7) huh(); }
   }
   function releaseKey(name) {
+    if (settings.soundKeys) A.keyUp(!settings.privacy && name === 'Space' ? 'spaceUp' : 'up');
     if (name === 'Hidden') {
       const press = privatePresses.shift();
       if (press) {

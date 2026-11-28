@@ -46,10 +46,55 @@
     return el;
   }
 
+  // key clicks: real clicky-switch recordings (CC0, assets/sounds/keys - see README), loaded once on first use
+  const KEY_TAKES = 9;
+  let keyBank = null, keyLoading = null, freeKeyVoices = null;
+
+  function loadKeyBank(a) {
+    const take = (name) => fetch(base + 'keys/' + name + '.wav')
+      .then((r) => r.arrayBuffer()).then((b) => a.decodeAudioData(b));
+    const takes = (kind) => Promise.all(Array.from({ length: KEY_TAKES }, (_, i) => take(kind + (i + 1))));
+    keyLoading = Promise.all([takes('down'), takes('up')])
+      .then(([down, up]) => { keyBank = { down, up }; })
+      .catch(() => { keyLoading = null; }); // try again on a later key
+  }
+
+  function createKeyVoices(a) {
+    const bus = a.createGain(); bus.gain.value = 0.5; bus.connect(master);
+    return Array.from({ length: 8 }, () => {
+      const gain = a.createGain(); gain.connect(bus);
+      return gain;
+    });
+  }
+
+  // space and enter sound a touch deeper and fuller than letter keys
+  const KEY_VOICING = {
+    down: { set: 'down', rate: 1, gain: 1 },
+    up: { set: 'up', rate: 1, gain: 1 },
+    spaceDown: { set: 'down', rate: 0.86, gain: 1.1 },
+    spaceUp: { set: 'up', rate: 0.88, gain: 1.1 },
+    enterDown: { set: 'down', rate: 0.92, gain: 1.05 },
+  };
+
+  function playKey(kind) {
+    if (!opts.keys || opts.volume <= 0 || freeKeyVoices?.length === 0) return;
+    const a = ctx(0.2);
+    if (!keyBank) { if (!keyLoading) loadKeyBank(a); return; }
+    if (!freeKeyVoices) freeKeyVoices = createKeyVoices(a);
+    const voice = freeKeyVoices.pop(), v = KEY_VOICING[kind];
+    const src = a.createBufferSource(), takes = keyBank[v.set];
+    src.buffer = takes[Math.floor(Math.random() * takes.length)];
+    src.playbackRate.value = v.rate * (0.98 + Math.random() * 0.04);
+    voice.gain.value = v.gain * (0.9 + Math.random() * 0.15);
+    src.onended = () => { src.disconnect(); freeKeyVoices.push(voice); };
+    src.connect(voice); src.start();
+  }
+
   const Audio = {
     configure(s) {
       const wasMuted = opts.volume <= 0;
       opts.volume = Math.max(0, s.volume); opts.meow = s.soundMeow; opts.keys = s.soundKeys;
+      if (opts.keys && !keyBank && !keyLoading && opts.volume > 0) loadKeyBank(ctx(0)); // ready before the first key
       if (master) master.gain.value = opts.volume;
       if (opts.volume <= 0) {
         if (wasMuted) return;
@@ -64,18 +109,11 @@
       else if (wasMuted && purrRequested) this.purr(true);
       else if (purrWant > 0) { purrWant = Math.min(1, opts.volume * 0.55); purrEl.volume = purrWant; }
     },
-    key(accent) {
-      if (!opts.keys || opts.volume <= 0) return;
-      const a = ctx(0.07);
-      const t = a.currentTime;
-      const src = a.createBufferSource(); src.buffer = noiseBuffer(a);
-      const bp = a.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = (accent ? 1800 : 3200) + Math.random() * 900; bp.Q.value = 3;
-      const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-      src.connect(bp).connect(g).connect(master); src.start(t, Math.random() * 0.1, 0.07);
-      // low "thock"
-      const o = a.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(accent ? 160 : 210, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.05);
-      const og = a.createGain(); og.gain.setValueAtTime(0.18, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-      o.connect(og).connect(master); o.start(t); o.stop(t + 0.07);
+    key(kind) {
+      playKey(kind === 'spaceDown' || kind === 'enterDown' ? kind : 'down');
+    },
+    keyUp(kind) {
+      playKey(kind === 'spaceUp' ? kind : 'up');
     },
     // real kitten meows (CC0 recordings); each play is pitched a little differently so it never sounds canned
     meow(kind = 'normal') {

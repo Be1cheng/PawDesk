@@ -57,7 +57,7 @@
 - 右键菜单面板：大小滑块、键盘样式色卡、各项开关和音量，一目了然；托盘图标右键是一份小巧的同款菜单（显示 / 隐藏、暂停监听、鼠标穿透、投喂、打开设置面板等）；两个菜单都能按住标题栏拖到任意位置
 - 全局快捷键 `Ctrl+Alt+P` 显示或隐藏；隐藏后也可以点托盘里的猫咪图标把它叫回来
 - 统计面板：今日和累计按键数、点击数、最高 KPM、近 7 天柱状图
-- 真实录制的猫叫和呼噜声（CC0 素材），按键声等小音效实时合成，可分别开关
+- 真实录制的猫叫和呼噜声（CC0 素材）；可选的按键声用真实青轴机械键盘录音，清脆明亮，默认关闭；其他小音效实时合成，可分别开关
 - 「啵啵嘴」模式：每按一次键，猫咪张嘴「啵」一下（来自 Pop Cat 梗），默认关闭
 - 不拖慢游戏：Windows 上用系统的原始输入（Raw Input）被动读取按键，不挂在系统的输入链路上，不会给鼠标和键盘增加延迟，也不会被系统悄悄停掉；以管理员身份运行的窗口在前台时，Windows 不允许读取按键，猫会安静待着，切回来就恢复
 - 自适应帧率：有动作时 60 FPS，只看光标时 40，空闲 24，睡着 10；隐藏时完全停止绘制，尽量不占 CPU 和显卡
@@ -117,6 +117,7 @@ npm run dist       # 打包 Windows 安装版和便携版到 dist/
 - 猫的插画源图放在 `art/`，由 [scripts/build_sprites.py](scripts/build_sprites.py) 拆成身体、表情、前腿三类图层，用代码驱动动作。
 - 鼠标、鼠标垫、抚摸的手和托盘图标的源图在 `art/props/`，用 [scripts/build_props.py](scripts/build_props.py) 生成 `assets/props/`。
 - 猫叫与呼噜声来自 [BigSoundBank](https://bigsoundbank.com)（作者 Joseph Sardin，CC0 公有领域）：[Cat Purr #0436](https://bigsoundbank.com/cat-purr-s0436.html)、[Little Meow of a Cat #0494](https://bigsoundbank.com/little-meow-of-a-cat-s0494.html)、[Mewing kitten 2 months #0372](https://bigsoundbank.com/sound-0372-mewing-kitten-2-months.html)，已裁剪并压缩，放在 `assets/sounds/`。
+- 按键声来自 Freesound 上 UberBosser 录制的 Cherry MX 青轴按键（CC0 公有领域）：[wKey](https://freesound.org/s/421581/)、[qKey](https://freesound.org/s/421583/)、[ctrlKey](https://freesound.org/s/421584/)；切分方式参考了 [Mechanify](https://github.com/abraraltaf92/mechanify)，又做了提亮和缩短尾音，放在 `assets/sounds/keys/`。
 - 键盘、键帽、灯效、各种符号和特效都由代码实时绘制。
 - 更多猫咪形象正在制作中，见 `extras/`。
 
