@@ -656,15 +656,16 @@
   }
   function nearPet(st, x, y, margin) {
     if (x < -margin || x > W + margin || y < -margin || y > H + margin) return false;
-    if (x >= KB_BOUNDS.left - margin && x <= KB_BOUNDS.right + margin &&
-        y >= KB_BOUNDS.top - margin && y <= KB_BOUNDS.bottom + margin) return true;
-    if (Math.abs(x - DESK.x) <= DESK.rx + margin && Math.abs(y - DESK.y) <= DESK.ry + margin) return true;
+    if (y >= KQ.tl.y - 5 - margin && y <= KQ.bl.y + KB_DEPTH + 4 + margin) {
+      const v = clamp((y - KQ.tl.y) / (KQ.bl.y - KQ.tl.y), 0, 1);
+      if (x >= lerp(KQ.tl.x, KQ.bl.x, v) - 6 - margin && x <= lerp(KQ.tr.x, KQ.br.x, v) + 6 + margin) return true;
+    }
+    const inEllipse = (cx, cy, rx, ry) => ((x - cx) / (rx + margin)) ** 2 + ((y - cy) / (ry + margin)) ** 2 <= 1;
+    if (inEllipse(DESK.x, DESK.y, DESK.rx, DESK.ry)) return true;
     if (st.showMouse && root.PawProps?.nearPad(MOUSE, x, y, margin)) return true;
     const R = rig(st);
-    // the head box reaches up over the ears
-    return (Math.abs(x - R.hx) <= R.headRx + margin && y >= R.hy - 8 - R.headRy * 1.4 - margin && y <= R.hy - 8 + R.headRy + margin) ||
-      (Math.abs(x - R.bx) <= Math.max(BODY.rx, R.headRx) + margin &&
-        Math.abs(y - (R.hy + R.hry + BODY.drop)) <= BODY.ry + margin);
+    return inEllipse(R.hx, R.hy - 8, R.headRx, R.headRy * (y < R.hy - 8 ? 1.4 : 1)) ||
+      inEllipse(R.bx, R.hy + R.hry + BODY.drop, BODY.rx, BODY.ry);
   }
   function keyAt(x, y) {
     const v = clamp((y - KQ.tl.y) / (KQ.bl.y - KQ.tl.y), 0, 1);
