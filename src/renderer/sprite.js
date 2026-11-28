@@ -18,7 +18,7 @@
     const entry = { ready: false, faces: {}, poses: {}, rig: null };
     cache[cat] = entry;
     const rigP = root.PawRigs && root.PawRigs[cat] ? Promise.resolve(root.PawRigs[cat]) : fetch(dir + 'rig.json').then((r) => r.json());
-    rigP.then((rig) => {
+    rigP.then(async (rig) => {
       entry.rig = rig;
       entry.K = K0 * (rig.scale || 1);
       entry.body = img(dir + 'body.webp');
@@ -26,8 +26,14 @@
       entry.legL = img(dir + 'leg_l.webp');
       entry.legR = img(dir + 'leg_r.webp');
       for (const f of rig.faces) entry.faces[f.name] = { img: img(dir + `face_${f.name}.webp`), box: f.box };
-      for (const p of rig.poses || []) entry.poses[p.name] = { img: img(dir + `pose_${p.name}.webp`), box: p.box };
       entry.ready = true;
+      const poses = {};
+      await Promise.all((rig.poses || []).map(async (p) => {
+        const layer = img(dir + `pose_${p.name}.webp`);
+        await layer.decode();
+        poses[p.name] = { img: layer, box: p.box };
+      }));
+      entry.poses = poses;
     }).catch((e) => console.error('sprite load failed', cat, e));
     return entry;
   }
@@ -327,9 +333,9 @@
     let aim = Math.atan2(dy, dx) - Math.PI / 2;              // 0 = straight down
     const tuck = st.coverLift || 0;
     if (tuck) { // lift briefly towards the chest, with the toes hanging loosely below the wrist
-      Sh.y -= 12 * tuck;
-      aim = S.lerp(aim, side === 'l' ? 0.28 : -0.28, tuck);
-      len = S.lerp(len, legLen * 0.75, tuck);
+      Sh.y -= 6 * tuck;
+      aim = S.lerp(aim, side === 'l' ? -0.06 : 0.06, tuck);
+      len = S.lerp(len, legLen * 0.81, tuck);
     }
     const lift = Math.max(tuck, Math.max(0, Math.min(1, (paw.z || 0) / 14)));
     const pr = (paw.press || 0) * (1 - tuck);

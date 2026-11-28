@@ -56,6 +56,8 @@
   const privateKeys = ['F', 'J', 'D', 'K'];
   const privatePresses = []; // FIFO: main sends the same name for every private key event
   let privateInput = false, coverPhase = 0, coverChangedAt = -Infinity, nextCoverPeek = Infinity;
+  let coverRising = false, coverStartedAt = 0, coverFrom = 0;
+  const catSkin = () => window.PawRigs?.[settings.skin] ? settings.skin : 'siamese';
   const covering = () => privateInput && !settings.privacy;
   const suppressTyping = () => !settings.privacy && (privateInput || coverPhase > 0 || st.coverBlink > 0);
   const recentKeys = [], backspaces = [], pokes = [];
@@ -855,43 +857,54 @@
   const ease = (u) => 1 - (1 - u) * (1 - u);
   const GROOM_DURATION = 2.8;
 
-  const LIFT_END = 0.08, POSE_STEP = 4 / 60, COVER_START = LIFT_END + 3 * POSE_STEP;
-  const COVER_END = COVER_START + 0.12, PEEK_TIME = 0.30;
-  const liftPoses = ['lift1', 'mid', 'lift3'];
+  // Exposure boundaries on the 60 Hz drawing sheet. The rig and the two end drawings get three ticks.
+  const liftPoses = [[3, 'ib1'], [6, 'lift1'], [8, 'ib2'], [10, 'mid'], [12, 'ib3'], [14, 'lift3'], [16, 'ib4'], [19, 'cover']];
+  const LIFT_END = liftPoses[0][0] / 60, COVER_START = liftPoses.at(-1)[0] / 60, COVER_END = COVER_START + 2 / 60;
+  const TICK_SLOP = 0.0002; // rAF timestamps are rounded to a fraction of a millisecond
+  const coverTick = (elapsed) => Math.floor((elapsed + TICK_SLOP) * 60);
+  function phaseAt(t) {
+    const elapsed = Math.max(0, t - coverStartedAt);
+    const phase = coverFrom + (coverRising ? elapsed : -elapsed);
+    if (phase <= TICK_SLOP) return 0;
+    return phase >= COVER_END - TICK_SLOP ? COVER_END : phase;
+  }
   function updateCover(dt, t, available) {
-    // Focus can change between idle frames. Only count time spent on this side of the switch.
-    dt = Math.max(0, Math.min(dt, t - coverChangedAt));
-    const up = covering() && available;
-    if (!available || settings.privacy) {
-      coverPhase = st.coverBlink = st.shyNod = st.shyV = 0;
-    } else if (up) {
-      coverPhase = Math.min(COVER_END, coverPhase + dt);
-    } else if (coverPhase > COVER_START) {
-      // The covered cat can be idling. Give the first cheek drawing a full interval from this paint.
-      coverPhase = COVER_START;
-    } else {
-      const from = coverPhase;
-      coverPhase = Math.max(0, from - dt);
-      if (dt > from) st.coverBlink = Math.max(0, st.coverBlink - (dt - from) / 0.10);
+    available = available && !settings.privacy && !!window.PawSprite?.load(catSkin()).poses.cover;
+    const up = available && covering(), previous = coverPhase;
+    if (!available) {
+      coverRising = false;
+      coverStartedAt = t;
+      coverFrom = st.coverBlink = st.shyNod = st.shyV = 0;
+    } else if (up !== coverRising) {
+      // A request made during a skin load or another action starts when the cat is ready.
+      const start = coverChangedAt >= coverStartedAt ? coverChangedAt : t;
+      coverFrom = phaseAt(start);
+      coverStartedAt = start;
+      coverRising = up;
     }
+    coverPhase = phaseAt(t);
     const lift = Math.min(1, coverPhase / LIFT_END);
     st.coverLift = lift * lift;
-    if (up) st.coverBlink = Math.max(st.coverBlink, st.coverLift * 0.5);
-    else if (coverPhase > 0 && lift < 1) st.coverBlink = Math.max(st.coverBlink, 1 - lift);
+    if (up) st.coverBlink = Math.max(st.coverBlink, st.coverLift * 0.18);
+    else if (available && previous > 0 && lift < 1) st.coverBlink = Math.max(st.coverBlink, 1 - lift);
+    if (!up && !coverPhase) {
+      const downTime = Math.min(dt, Math.max(0, t - coverStartedAt - coverFrom));
+      st.coverBlink = Math.max(0, st.coverBlink - downTime / 0.10);
+    }
     const rise = Math.min(1, coverPhase / COVER_START);
     st.coverDrift = 1.6 * rise * rise * (3 - 2 * rise);
     // Include the boundary in the next drawing in either direction, within the vsync clock's precision.
-    const poseTime = coverPhase + (up ? 0.0001 : -0.0001);
-    st.coverPose = poseTime < LIFT_END ? null : poseTime >= COVER_START ? 'cover'
-      : liftPoses[Math.floor((poseTime - LIFT_END) / POSE_STEP)];
+    const tick = up ? coverTick(coverPhase) : Math.ceil((coverPhase - TICK_SLOP) * 60) - 1;
+    st.coverPose = liftPoses.findLast(([start]) => tick >= start)?.[1] || null;
     const settle = S.clamp((coverPhase - COVER_START) / (COVER_END - COVER_START), 0, 1);
     st.coverSettle = Math.sin(ease(settle) * Math.PI) ** 2;
 
-    if (coverPhase < COVER_END) nextCoverPeek = Infinity;
+    if (!up || coverPhase < COVER_END) nextCoverPeek = Infinity;
     else if (nextCoverPeek === Infinity) nextCoverPeek = t + 4;
-    else if (t >= nextCoverPeek) {
-      if (t - nextCoverPeek < PEEK_TIME) st.coverPose = 'lift3';
-      else nextCoverPeek = t + rnd(6, 9) - PEEK_TIME;
+    else if (t >= nextCoverPeek - TICK_SLOP) {
+      const peekTick = coverTick(t - nextCoverPeek);
+      if (peekTick < 19) st.coverPose = peekTick < 3 || peekTick >= 16 ? 'ib4' : 'lift3';
+      else nextCoverPeek += rnd(6, 9);
     }
     if (st.shyV || st.shyNod) {
       spring(st, 'shyNod', 'shyV', 0, 240, 24, dt);
@@ -1306,7 +1319,7 @@
     const th = KB.THEMES[settings.kbTheme] || KB.THEMES.latte;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
-    S.setCat(window.PawRigs && window.PawRigs[settings.skin] ? settings.skin : 'siamese');
+    S.setCat(catSkin());
     const opts = { showMouse: settings.showMouse, base: '../../' };
     const style = fadeAmt > 0.001 ? PEEK_STYLES[settings.peekStyle] : null;
     let R;
@@ -1358,8 +1371,8 @@
   });
 
   function coverMoving(t) {
-    // Wake one idle interval before a peek, then paint every vsync through its return to cover.
-    return t - coverChangedAt < LIFT_END || coverPhase > 0 && coverPhase < COVER_END ||
+    // Wake one idle interval before a peek.
+    return t - coverChangedAt < LIFT_END || coverRising && coverPhase < COVER_END || !coverRising && coverPhase > 0 ||
       !coverPhase && st.coverBlink > 0 || t >= nextCoverPeek - 1 / 24;
   }
   function frameInterval(t) {
@@ -1376,7 +1389,10 @@
     if (hidden) return;
     const t = Math.max(lastDraw, timestamp / 1000);
     let interval = frameInterval(t);
-    if (forceFrame || coverMoving(t) || t - lastDraw >= interval - 0.003) {
+    // Sample the cover clock once per 60 Hz tick, including on displays whose refresh is not a multiple of 60.
+    const origin = t >= nextCoverPeek - 1 / 24 ? nextCoverPeek : coverStartedAt + (coverRising ? -coverFrom : coverFrom);
+    const due = coverMoving(t) ? coverTick(t - origin) > coverTick(lastDraw - origin) : t - lastDraw >= interval - 0.003;
+    if (forceFrame || due) {
       forceFrame = false;
       const dt = Math.min(0.1, t - lastDraw); lastDraw = t;
       try { update(dt, t); render(); } catch (err) { if (!frame.warned) { frame.warned = true; console.error('[frame]', err); } }
