@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
+    "koffi": "^3.3.8",
     "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
@@ -70,7 +71,12 @@
     "win": {
       "icon": "assets/icon.png",
       "asarUnpack": [
-        "node_modules/uiohook-napi/prebuilds/win32-${arch}/uiohook-napi.node"
+        "node_modules/uiohook-napi/prebuilds/win32-${arch}/uiohook-napi.node",
+        "node_modules/@koromix/koffi-win32-x64/**",
+        "node_modules/koffi/**",
+        "src/main/input-keys.js",
+        "src/main/rawinput-control.js",
+        "src/main/rawinput-worker.js"
       ],
       "target": [
         {
@@ -93,7 +99,9 @@
         "!assets/cats/*/rig.json",
         "LICENSE",
         "package.json",
-        "!node_modules/uiohook-napi/prebuilds/{darwin-*,linux-*,win32-arm64,win32-ia32}/**"
+        "!node_modules/uiohook-napi/prebuilds/{darwin-*,linux-*,win32-arm64,win32-ia32}/**",
+        "!node_modules/@koromix/koffi-{android-*,darwin-*,freebsd-*,linux-*,openbsd-*,win32-arm64,win32-ia32}/**",
+        "!node_modules/koffi/**/*.node"
       ]
     },
     "nsis": {

@@ -3,17 +3,14 @@
  * Copyright (C) 2026 Be1cheng
  * SPDX-License-Identifier: GPL-3.0-only
  *
- * Checks a little after start and every few hours. When GitHub can't be reached nothing is shown at all.
- * Installed copy + "auto update" on: the new version downloads in the background and installs when the app
- * quits (or right away if the user asks). Auto update off, or the portable build: we only check, and the
- * menus quietly offer the new version.
+ * Automatic checks are opt-in. Installed copies can download quietly and install on quit.
+ * Portable copies offer the release page. Manual checks are available without opting in.
  */
 const { app, shell } = require('electron');
 const { existsSync } = require('fs');
 const path = require('path');
 
 const RELEASES = 'https://github.com/Be1cheng/PawDesk/releases';
-const FIRST_CHECK_MS = 20 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 function createUpdater({ settings, onChange, log = () => {} }) {
@@ -22,18 +19,23 @@ function createUpdater({ settings, onChange, log = () => {} }) {
     version: null, percent: 0, current: app.getVersion(),
     portable: !!process.env.PORTABLE_EXECUTABLE_DIR, // set by the portable launcher
   };
+  const automatic = () => settings.get('checkUpdates') === true;
+  let checkTimer = null;
+  let checkOnIdle = false;
   let checking = false;
   let manual = false;
   let downloading = false;
+  let manualDownload = false;
   let releaseTag = null;
   let au = null;
-  const testing = !app.isPackaged && !!process.env.PAWDESK_UPDATE_TEST; // dev only: dev-app-update.yml
+  const testing = !app.isPackaged && !!process.env.PAWDESK_UPDATE_TEST &&
+    existsSync(path.join(app.getAppPath(), 'dev-app-update.yml'));
   const hasConfig = app.isPackaged && existsSync(path.join(process.resourcesPath, 'app-update.yml'));
   if (hasConfig || (app.isPackaged && state.portable) || testing) {
     try {
       au = require('electron-updater').autoUpdater;
       au.autoDownload = false;
-      au.autoInstallOnAppQuit = !!settings.get('autoUpdate');
+      au.autoInstallOnAppQuit = false;
       au.allowDowngrade = false;
       au.logger = null;
       if (testing) au.forceDevUpdateConfig = true;
@@ -43,19 +45,33 @@ function createUpdater({ settings, onChange, log = () => {} }) {
       au = null;
     }
   }
-  if (!au) state.status = 'unsupported';
+  state.supported = !!au;
   const set = (patch) => { Object.assign(state, patch); onChange({ ...state }); };
+  const canRequest = () => automatic() || manual || manualDownload;
 
-  async function download() {
-    if (!au || downloading || state.portable || state.status !== 'available') return;
+  function checkWhenIdle() {
+    if (!checkOnIdle || checking || downloading) return;
+    checkOnIdle = false;
+    check();
+  }
+
+  async function download(byUser = false) {
+    if (!au || downloading || state.portable || state.status !== 'available' || (!byUser && !automatic())) return;
     downloading = true;
+    manualDownload = byUser;
     set({ status: 'downloading', percent: 0 });
     try { await au.downloadUpdate(); }
     catch (_) { if (state.status === 'downloading') set({ status: 'available', percent: 0 }); }
-    finally { downloading = false; }
+    finally {
+      downloading = false;
+      manualDownload = false;
+      checkWhenIdle();
+    }
   }
 
   if (au) {
+    // The updater uses its own session. Block follow-up requests from work interrupted by opt-out.
+    au.netSession.webRequest.onBeforeRequest((_details, callback) => callback({ cancel: !canRequest() }));
     au.on('download-progress', (p) => {
       const percent = Math.floor(p.percent || 0);
       if (state.status === 'downloading' && percent !== state.percent) set({ percent });
@@ -69,14 +85,22 @@ function createUpdater({ settings, onChange, log = () => {} }) {
   }
 
   async function check(byUser = false) {
-    if (!au || downloading || state.status === 'downloading' || state.status === 'ready') return;
+    if (!byUser && !automatic()) return;
+    if (!au) {
+      if (byUser) set({ status: 'unsupported' });
+      return;
+    }
+    if (downloading) return;
     if (checking) {
-      if (byUser && !manual) { manual = true; set({ status: 'checking' }); }
+      if (byUser && !manual) {
+        manual = true;
+        if (state.status !== 'ready') set({ status: 'checking' });
+      }
       return;
     }
     checking = true;
     manual = byUser;
-    if (byUser) set({ status: 'checking' });
+    if (byUser && state.status !== 'ready') set({ status: 'checking' });
     try {
       const result = await au.checkForUpdates();
       if (downloading || state.status === 'ready') return;
@@ -84,7 +108,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
         const info = result.updateInfo;
         releaseTag = info.tag || null;
         set({ status: 'available', version: info.version, percent: 0 });
-        if (settings.get('autoUpdate')) download();
+        if (automatic()) download();
       } else {
         releaseTag = null;
         const status = manual ? (result ? 'latest' : 'unsupported') : state.status === 'available' ? 'idle' : state.status;
@@ -98,14 +122,8 @@ function createUpdater({ settings, onChange, log = () => {} }) {
     } finally {
       checking = false;
       manual = false;
+      checkWhenIdle();
     }
-  }
-
-  function setAutoInstall(enabled) {
-    if (!au) return;
-    au.autoInstallOnAppQuit = !!enabled;
-    // NSIS skips registering its quit handler if auto-install was off when the download finished.
-    if (enabled && state.status === 'ready') au.addQuitHandler?.();
   }
 
   function releaseUrl(version) {
@@ -119,17 +137,32 @@ function createUpdater({ settings, onChange, log = () => {} }) {
     if (state.status === 'ready' && au) { quit(() => au.quitAndInstall(true, true)); return; }
     if (state.status === 'available') {
       if (state.portable) shell.openExternal(releaseUrl(state.version)).catch(() => {});
-      else download();
+      else download(true);
     }
   }
 
   function start() {
-    if (!au) return;
-    setTimeout(() => check(false), testing ? 1500 : FIRST_CHECK_MS);
-    setInterval(() => check(false), CHECK_EVERY_MS);
+    if (!au || !automatic() || checkTimer !== null) return;
+    au.autoInstallOnAppQuit = !state.portable;
+    // NSIS skips registering its quit handler if auto-install was off when the download finished.
+    if (au.autoInstallOnAppQuit && state.status === 'ready') au.addQuitHandler?.();
+    checkTimer = setInterval(check, CHECK_EVERY_MS);
+    checkOnIdle = true;
+    checkWhenIdle();
   }
 
-  return { state, start, check, apply, download, setAutoInstall, releaseUrl };
+  function stop() {
+    if (checkTimer !== null) clearInterval(checkTimer);
+    checkTimer = null;
+    checkOnIdle = false;
+    if (!au) return;
+    au.autoInstallOnAppQuit = false;
+    if (!manual && !manualDownload && (checking || downloading)) {
+      au.netSession.closeAllConnections().catch((err) => log(err.message));
+    }
+  }
+
+  return { state, start, stop, check, apply, releaseUrl };
 }
 
 // "1.2.10" > "1.2.9"

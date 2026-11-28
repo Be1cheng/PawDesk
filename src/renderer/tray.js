@@ -8,6 +8,8 @@
   const today = document.getElementById('today');
   const showLabel = document.getElementById('show-label');
   const shortcut = document.getElementById('visibility-shortcut');
+  const updateGroup = document.getElementById('update-group');
+  const updateLabel = document.getElementById('update-label');
 
   function render(state) {
     const s = PawI18n.t(state.lang);
@@ -22,12 +24,12 @@
       ' ' + s.trayKeys + ' · ', Object.assign(document.createElement('b'), { textContent: n(state.today.clicks) }),
       ' ' + s.trayClicks,
     );
-    // a quiet row on top only when a new version exists (nothing at all when GitHub can't be reached)
-    const u = state.update, hasUpdate = !!u && (u.status === 'ready' || u.status === 'available');
-    document.getElementById('update-group').hidden = !hasUpdate;
-    if (hasUpdate) document.getElementById('update-label').textContent = u.status === 'ready' ? s.trayUpdateReady(u.version) : s.trayUpdateAvailable(u.version);
+    const u = state.update, ready = u?.status === 'ready', avail = u?.status === 'available';
+    updateGroup.hidden = !ready && !avail;
+    if (ready || avail) updateLabel.textContent = ready ? s.trayUpdateReady(u.version) : s.trayUpdateAvailable(u.version);
     document.querySelector('[data-action="pause"]').setAttribute('aria-checked', state.paused);
     document.querySelector('[data-action="lock"]').setAttribute('aria-checked', state.lockThrough);
+    document.querySelector('[data-action="fade"]').setAttribute('aria-checked', state.hoverFade);
   }
 
   for (const button of document.querySelectorAll('[data-action]')) {

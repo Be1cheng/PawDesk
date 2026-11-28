@@ -17,19 +17,25 @@
   const ok = (i) => i && i.complete && i.naturalWidth > 0;
   const MOUSE_H = 46;  // on-screen height of the mouse, logical px
   const PAD_W = 90;    // on-screen width of the pad
-  const PAD_SHIFT = 8, PAD_DROP = 3; // pad centre sits a bit left of and in front of the mouse's resting spot
+  const PAD_H = PAD_W * 118 / 260; // all themed pad sprites share these proportions
+  const PAD_SHIFT = 8, PAD_DROP = 12; // pad centre sits a bit left of and in front of the mouse's resting spot
+
+  function nearPad(home, x, y, margin) {
+    return Math.abs(x - (home.x - PAD_SHIFT)) <= PAD_W / 2 + margin &&
+      Math.abs(y - (home.y + PAD_DROP)) <= PAD_H / 2 + margin;
+  }
 
   // pad: lies flat under the mouse's resting spot
   function drawPad(ctx, home, base, th) {
     const pad = themed('pad', th, base);
     if (!ok(pad)) return false;
-    home = { x: home.x - PAD_SHIFT, y: home.y + PAD_DROP };              // the pad sits a little left of the mouse, clear of the keyboard
+    home = { x: home.x - PAD_SHIFT, y: home.y + PAD_DROP };
     const w = PAD_W, h = w * pad.naturalHeight / pad.naturalWidth;
     ctx.save();
-    const g = ctx.createRadialGradient(home.x, home.y + 10, 4, home.x, home.y + 10, w * 0.6);
+    const g = ctx.createRadialGradient(home.x, home.y + 1, 4, home.x, home.y + 1, w * 0.6);
     g.addColorStop(0, 'rgba(40,28,20,0.18)'); g.addColorStop(1, 'rgba(40,28,20,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(home.x, home.y + 11, w * 0.58, h * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.drawImage(pad, home.x - w / 2, home.y + 9 - h / 2, w, h);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(home.x, home.y + 2, w * 0.58, h * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.drawImage(pad, home.x - w / 2, home.y - h / 2, w, h);
     ctx.restore();
     return true;
   }
@@ -77,5 +83,5 @@
     return true;
   }
 
-  root.PawProps = { drawPad, drawMouse, MOUSE_H, PAD_W };
+  root.PawProps = { drawPad, drawMouse, nearPad, MOUSE_H, PAD_W };
 })(typeof window !== 'undefined' ? window : globalThis);

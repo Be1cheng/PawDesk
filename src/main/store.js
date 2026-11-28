@@ -4,6 +4,10 @@ const path = require('path');
 
 const DEFAULT_SETTINGS = {
   scale: 1,
+  opacity: 1,
+  hoverFade: 'fade',
+  peekStyle: 'cozy',
+  lastHoverFade: 'fade',
   skin: 'siamese',
   kbTheme: 'latte',
   showKeycaps: true,
@@ -23,9 +27,17 @@ const DEFAULT_SETTINGS = {
   x: null,
   y: null,
   visible: true,
-  autoUpdate: true,   // download new versions in the background and install them on quit
+  checkUpdates: false, // opt in to background update checks
   lastVersion: null,  // to say "updated to vX" once after an update
 };
+
+function normalizeOpacity(value) {
+  return Number.isFinite(value) ? Math.round(Math.min(1, Math.max(0.3, value)) * 20) / 20 : DEFAULT_SETTINGS.opacity;
+}
+
+function normalizePeekStyle(value) {
+  return value === 'clear' ? 'clear' : DEFAULT_SETTINGS.peekStyle;
+}
 
 class JsonStore {
   constructor(file, defaults, delay = 2000, indent = 2) {
@@ -151,4 +163,4 @@ class Stats extends JsonStore {
   }
 }
 
-module.exports = { JsonStore, Stats, DEFAULT_SETTINGS, dayKey };
+module.exports = { JsonStore, Stats, DEFAULT_SETTINGS, dayKey, normalizeOpacity, normalizePeekStyle };

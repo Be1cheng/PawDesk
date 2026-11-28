@@ -113,7 +113,7 @@
             <span id="theme-name"></span>
           </h2>
           <div class="theme-grid" role="group" aria-labelledby="theme-label"></div>
-          <div class="range-row size-row">
+          <div class="range-row stepper-row">
             <label for="scale" data-i18n="size"></label>
             <div class="stepper">
               <button class="step" type="button" data-step="-5" data-i18n-label="menuSmaller" data-i18n-title="sizeHint"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6" /></svg></button>
@@ -122,10 +122,34 @@
             </div>
             <output class="value" id="scale-value" data-i18n-title="sizeResetHint" for="scale" aria-hidden="true"></output>
           </div>
+          <div class="range-row stepper-row">
+            <label for="opacity" data-i18n="opacity"></label>
+            <div class="stepper">
+              <button class="step" type="button" data-step="-5" data-i18n-label="opacityDown"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6" /></svg></button>
+              <input class="range" id="opacity" type="range" min="30" max="100" step="5" value="100" />
+              <button class="step" type="button" data-step="5" data-i18n-label="opacityUp"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6M6 3v6" /></svg></button>
+            </div>
+            <output class="value" id="opacity-value" data-i18n-title="sizeResetHint" for="opacity" aria-hidden="true"></output>
+          </div>
         </section>
 
         <section class="inset-card settings" aria-labelledby="settings-title">
           <h2 class="section-heading" id="settings-title" data-i18n="menuPetSettings"></h2>
+          <div class="fade-row">
+            <span id="hover-fade-label" data-i18n="hoverFade"></span>
+            <div class="fade-picker" role="group" aria-labelledby="hover-fade-label">
+              <button type="button" data-hover-fade="off" data-i18n="hoverFadeOff" aria-pressed="false"></button>
+              <button type="button" data-hover-fade="fade" data-i18n="hoverFadeOn" aria-pressed="false"></button>
+              <button type="button" data-hover-fade="peek" data-i18n="hoverFadePeek" data-i18n-title="hoverFadePeekHint" aria-pressed="false"></button>
+            </div>
+          </div>
+          <div class="fade-row peek-style-row" id="peek-style-row" hidden>
+            <span id="peek-style-label" data-i18n="peekStyle"></span>
+            <div class="fade-picker" role="group" aria-labelledby="peek-style-label">
+              <button type="button" data-peek-style="cozy" data-i18n="peekStyleCozy" aria-pressed="false"></button>
+              <button type="button" data-peek-style="clear" data-i18n="peekStyleClear" aria-pressed="false"></button>
+            </div>
+          </div>
           <label class="switch-row">
             <span id="keycaps-label" data-i18n="showKeycaps"></span>
             <input type="checkbox" role="switch" data-setting="showKeycaps" aria-labelledby="keycaps-label" aria-describedby="keycaps-hint" />
@@ -183,17 +207,16 @@
                   <input type="checkbox" role="switch" data-setting="autoStart" aria-labelledby="startup-label" aria-describedby="startup-hint" />
                   <span class="switch-hint" id="startup-hint" data-i18n="autoStartHint"></span>
                 </label>
-                <label class="switch-row" id="auto-update-row" hidden>
-                  <span id="update-label" data-i18n="autoUpdate"></span>
-                  <input type="checkbox" role="switch" data-setting="autoUpdate" aria-labelledby="update-label" aria-describedby="update-hint" />
-                  <span class="switch-hint" id="update-hint" data-i18n="autoUpdateHint"></span>
+                <label class="switch-row">
+                  <span id="update-label" data-i18n="checkUpdates"></span>
+                  <input type="checkbox" role="switch" data-setting="checkUpdates" aria-labelledby="update-label" aria-describedby="update-hint" />
+                  <span class="switch-hint" id="update-hint"></span>
                 </label>
                 <div class="update-row">
-                  <span class="update-text">
-                    <span id="update-version"></span>
-                    <span id="update-status" aria-live="polite"></span>
-                  </span>
-                  <button class="update-btn" id="update-btn" type="button"></button>
+                  <span id="update-version"></span>
+                  <button class="update-btn" id="update-check" type="button" data-i18n="updateCheck"></button>
+                  <span id="update-status" aria-live="polite"></span>
+                  <button class="update-btn is-primary" id="update-apply" type="button" hidden></button>
                 </div>
               </div>
             </div>

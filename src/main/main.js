@@ -6,7 +6,10 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeImage, dialog, shell, powerMonitor } = require('electron');
 const { existsSync } = require('fs');
 const path = require('path');
-const { JsonStore, Stats, DEFAULT_SETTINGS } = require('./store');
+const { createInputBackend } = require('./input-backend');
+const { inputNow } = require('./rawinput-control');
+const { keyNames, LEFT_CTRL, RIGHT_CTRL } = require('./input-keys');
+const { JsonStore, Stats, DEFAULT_SETTINGS, normalizeOpacity, normalizePeekStyle } = require('./store');
 const { createUpdater, newer } = require('./updater');
 const I18N = require('../shared/i18n');
 
@@ -16,14 +19,15 @@ const BASE_H = 396;
 const MIN_SCALE = 0.4;
 const MAX_SCALE = 3;
 const MENU_W = 276;
-const MENU_H = 664;
+const MENU_H = 900;
 const TRAY_W = 204;
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
-  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'autoUpdate',
+  'reminders', 'alwaysOnTop', 'privacy', 'paused', 'checkUpdates',
 ];
 const SKINS = ['siamese']; // more cats live in extras/ until they're ready
 const DEV = process.argv.includes('--dev');
+const FADE_TEST = !app.isPackaged && process.env.PAWDESK_FADE_TEST === '1';
 
 for (const name of ['disable-background-networking', 'disable-component-update', 'disable-http-cache']) {
   app.commandLine.appendSwitch(name);
@@ -34,6 +38,8 @@ disabledFeatures.push('CalculateNativeWinOcclusion', 'MediaRouter', 'Optimizatio
 app.commandLine.appendSwitch('disable-features', [...new Set(disabledFeatures)].join(','));
 Menu.setApplicationMenu(null);
 
+// developer aid: PAWDESK_PROFILE=<dir> runs from source with its own settings, next to an installed copy
+if (!app.isPackaged && process.env.PAWDESK_PROFILE) app.setPath('userData', process.env.PAWDESK_PROFILE);
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
@@ -54,16 +60,24 @@ let visibilityShortcutRegistered = false;
 let appIcon;
 let settings;
 let stats;
-let hook = null;
+let inputBackend = null;
 let hookFailed = false;
 let hookHintShown = false;
+let inputElevated = false;
 let ignoring = null;
 let drag = null;
 let cursorTimer = null;
 let lastCursor = null;
 let lastScreenCursor = null;
 let lastCursorMove = 0;
+let lastCursorActivity = 0;
+let lastKeyboardActivity = 0;
+let nextCtrlCheck = 0;
+let fadeTestStart = null;
+let opacityPreview = null;
 const held = new Map(); // keycode -> time of the last keydown (repeat filter; a lost key-up heals itself)
+const ctrlKeys = new Set();
+const mouseButtons = new Set();
 const powerBlocks = new Set(); // resume can arrive while the screen is still locked
 
 // reminder bookkeeping
@@ -163,12 +177,15 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.on('did-finish-load', () => {
     pushSettings();
+    send('hook-active', hookRunning);
+    syncPopup();
     syncGiftPosition(true);
     if (settings.get('visible') !== false) { win.showInactive(); startCursorPoll(); setTimeout(greet, 1200); }
     else send('visible', false); // started hidden (tray only): the renderer idles
   });
   win.on('closed', () => { stopCursorPoll(); win = null; winBounds = null; });
-  win.on('hide', () => { stopCursorPoll(); closeMenu(); });
+  win.on('hide', () => { clearCtrl(); stopCursorPoll(); closeMenu(); });
+  win.on('show', clearCtrl);
   if (process.argv.includes('--devtools')) win.webContents.openDevTools({ mode: 'detach' });
 
   // developer aid: PAWDESK_DEMO=1 plays a scripted sequence of synthetic events (for visual testing)
@@ -214,13 +231,15 @@ function createWindow() {
   }
 }
 
-function setIgnore(ignore) {
+function setIgnore(ignore, propActive = false) {
   if (!win) return;
-  const lock = settings.get('lockThrough');
+  const lock = settings.get('lockThrough') && !propActive;
   const v = lock ? true : drag ? false : ignore; // never go click-through in the middle of a drag
   if (v === ignoring) return;
   ignoring = v;
-  win.setIgnoreMouseEvents(v, { forward: !lock });
+  // No forwarding: Electron forwards with a low-level mouse hook that sits in every mouse move of the
+  // system. Hover is decided from the polled cursor instead (pollCursor -> renderer 'cursor').
+  win.setIgnoreMouseEvents(v, { forward: false });
 }
 
 function rearmPetWindow() {
@@ -254,6 +273,7 @@ function savePos() {
 function toggleVisible(force) {
   if (!win) return;
   const v = typeof force === 'boolean' ? force : !win.isVisible();
+  clearCtrl();
   if (drag) { const moved = drag.moved; drag = null; if (moved) send('held', false); } // a drag can't survive a hide
   if (v) {
     win.showInactive();
@@ -285,23 +305,95 @@ function startCursorPoll() {
   pollCursor();
 }
 
+// Drive the usual cursor channel for frame captures, without moving the system pointer.
+function fadeTestCursor(now) {
+  if (fadeTestStart === -Infinity) return null;
+  if (fadeTestStart === null) {
+    fadeTestStart = now;
+    if (settings.get('hoverFade') === 'off') pushSettings({ hoverFade: 'fade' });
+  }
+  const elapsed = now - fadeTestStart;
+  const restEnd = 5300, readEnd = restEnd + 1800, strokeStart = readEnd + 120, strokeEnd = strokeStart + 3200;
+  const leaveEnd = strokeEnd + 300;
+  if (elapsed >= leaveEnd + 1000) {
+    fadeTestStart = -Infinity;
+    pushSettings({ hoverFade: settings.get('hoverFade') });
+    return null;
+  }
+  const chestX = BASE_W / 2 + 6, chestY = BASE_H * 0.63, headY = BASE_H * 0.38;
+  if (elapsed < restEnd) {
+    const enter = Math.min(1, Math.max(0, (elapsed - 2500) / 300));
+    return { x: -24 + (chestX + 24) * enter, y: chestY };
+  }
+  if (elapsed < readEnd) {
+    const line = (elapsed - restEnd) / (readEnd - restEnd);
+    return { x: chestX + 28 * Math.sin(line * 2 * Math.PI), y: chestY };
+  }
+  const rise = Math.min(1, (elapsed - readEnd) / (strokeStart - readEnd));
+  const stroke = Math.max(0, Math.min(elapsed, strokeEnd) - strokeStart);
+  const period = 560 * winBounds.width / BASE_W; // keep the head rub at the same screen speed at every size
+  const x = chestX + 42 * Math.sin(stroke * 2 * Math.PI / period);
+  const leave = Math.min(1, Math.max(0, (elapsed - strokeEnd) / (leaveEnd - strokeEnd)));
+  return { x: x - (x + 120) * leave, y: chestY + (headY - chestY) * rise };
+}
+
 function pollCursor() {
   cursorTimer = null;
   if (!win?.isVisible() || powerBlocks.size) return;
   const p = screen.getCursorScreenPoint();
   const now = performance.now();
+  if (ctrlKeys.size && now >= nextCtrlCheck) {
+    nextCtrlCheck = now + 100;
+    if (inputBackend && !inputBackend.ctrlIsDown()) clearCtrl();
+  }
   if (p.x !== lastScreenCursor?.x || p.y !== lastScreenCursor?.y) {
+    if (lastScreenCursor) lastCursorActivity = inputNow();
     lastScreenCursor = p;
     lastCursorMove = now;
   }
   const b = winBounds, scale = b.width / BASE_W;
-  const x = (p.x - b.x) / scale, y = (p.y - b.y) / scale;
+  const fake = FADE_TEST && !drag && fadeTestCursor(now);
+  const x = fake ? fake.x : (p.x - b.x) / scale, y = fake ? fake.y : (p.y - b.y) / scale;
+  const moved = x !== lastCursor?.x || y !== lastCursor?.y;
+  const inside = x >= 0 && x < BASE_W && y >= 0 && y < b.height / scale;
+  // Some touchpads omit raw button edges. Sample only on approach/motion in the window,
+  // or to finish a press we detected, before publishing the new hover position.
+  const checkButton = inside && ignoring !== false && (moved || ctrlKeys.size || mouseButtons.has(1));
+  const sampleLeft = !drag && (checkButton || pollCursor.leftHeld);
+  if (process.platform === 'win32' && !fake && (sampleLeft || mouseButtons.size || drag)) {
+    try {
+      if (pollCursor.keyState === undefined) {
+        const user = require('koffi').load('user32.dll');
+        pollCursor.keyState = user.func('int16_t GetAsyncKeyState(int key)');
+        pollCursor.metrics = user.func('int GetSystemMetrics(int index)');
+      }
+      if (pollCursor.keyState) {
+        const swapped = pollCursor.metrics(23); // GetAsyncKeyState uses physical buttons
+        if (sampleLeft || drag || mouseButtons.has(1)) {
+          const down = pollCursor.keyState(swapped ? 2 : 1) < 0;
+          if (sampleLeft) {
+            if (down !== mouseButtons.has(1)) trackButton(1, down);
+            pollCursor.leftHeld = down;
+          } else if (!down) {
+            trackButton(1, false);
+            if (drag) endDrag();
+          }
+        }
+        for (const button of mouseButtons) {
+          if (button === 1) continue;
+          const vk = button === 2 ? (swapped ? 1 : 2) : button + 1;
+          if (pollCursor.keyState(vk) >= 0) trackButton(button, false);
+        }
+      }
+    } catch (_) { pollCursor.keyState = false; pollCursor.leftHeld = false; }
+  }
+  const outsideHeld = !inside && mouseButtons.size > 0;
   if (drag) dragStep(p);
-  if (x !== lastCursor?.x || y !== lastCursor?.y) {
-    lastCursor = { x, y };
+  if (moved || outsideHeld !== lastCursor?.outsideHeld) {
+    lastCursor = { x, y, outsideHeld };
     send('cursor', lastCursor);
   }
-  cursorTimer = setTimeout(pollCursor, drag || now - lastCursorMove < 1000 ? 16 : 100);
+  cursorTimer = setTimeout(pollCursor, fake || drag || now - lastCursorMove < 1000 ? 16 : 100);
 }
 
 /* ---------------------------------------------------------------- drag */
@@ -349,14 +441,50 @@ function setAutoStart(openAtLogin) {
 }
 
 let hookRunning = false;
+function clearCtrl() {
+  if (!ctrlKeys.size) return;
+  ctrlKeys.clear();
+  send('modifier', { ctrl: false });
+}
+
+function reconcileCtrl(e) {
+  if (ctrlKeys.size && e.ctrlKey === false) clearCtrl();
+}
+
+function clearMouseButtons() {
+  if (!mouseButtons.size) return;
+  mouseButtons.clear();
+  send('pointer-held', false);
+}
+
+function trackButton(button, down) {
+  if (!Number.isInteger(button) || button < 1 || button > 5) return false;
+  const held = mouseButtons.size > 0;
+  if (down) mouseButtons.add(button);
+  else mouseButtons.delete(button);
+  if (held !== !!mouseButtons.size) send('pointer-held', !!mouseButtons.size);
+  return true;
+}
+
 function stopHook() {
-  if (!hookRunning) return;
-  try { hook.stop(); hookRunning = false; } catch (e) { console.error('[hook]', e.message); }
+  const stopped = inputBackend?.setWanted(false);
+  clearCtrl();
+  clearMouseButtons();
+  return stopped;
+}
+
+function resetInput() {
+  if (drag) endDrag();
+  clearCtrl();
+  clearMouseButtons();
+  held.clear();
+  lastCursor = null; // the renderer needs a fresh sample after clearing its cursor state
+  send('input', { t: 'reset' });
 }
 
 function reportHookFailure(err) {
-  console.error('[hook] global input hook unavailable:', err.message);
   if (hookFailed) return;
+  console.error('[hook] global input hook unavailable:', err.message);
   hookFailed = true;
   if (!hookHintShown) {
     hookHintShown = true;
@@ -366,81 +494,117 @@ function reportHookFailure(err) {
 }
 
 function syncHook() { // listen only while the pet is visible and not paused
-  if (!hook) return;
   const want = !quitting && !powerBlocks.size && settings.get('visible') !== false && !settings.get('paused');
-  if (want === hookRunning) return;
-  if (!want) {
-    stopHook();
-    held.clear();
-    send('input', { t: 'ku', name: 'Hidden' }); // renderer: release everything
+  if (want) return inputBackend?.setWanted(true);
+  const wasRunning = hookRunning;
+  const stopped = stopHook();
+  held.clear();
+  if (wasRunning) send('input', { t: 'ku', name: 'Hidden' }); // renderer: release everything
+  return stopped;
+}
+
+function onHookState(state) {
+  const running = state === 'running';
+  const elevated = state === 'elevated';
+  const trayChanged = inputElevated !== elevated || (running && hookFailed);
+  inputElevated = elevated;
+  if (hookRunning !== running) {
+    hookRunning = running;
+    send('hook-active', running);
+  }
+  if (elevated || state === 'retrying') resetInput();
+  if (running) {
+    hookFailed = false;
+    showPeekHint();
+  }
+  if (trayChanged) rebuildMenus();
+}
+
+function trackCtrl(e, down) {
+  const code = e.keycode;
+  if ((!down && e.ctrlKey === false) || (code !== LEFT_CTRL && code !== RIGHT_CTRL)) {
+    reconcileCtrl(e);
     return;
   }
-  try { hook.start(); hookRunning = true; } catch (e) { reportHookFailure(e); return; }
-  if (hookFailed) { hookFailed = false; rebuildMenus(); }
+  const ctrl = ctrlKeys.size > 0;
+  if (down) {
+    if (!menuOpen && !trayAnchor && !trayWin?.isVisible()) ctrlKeys.add(code);
+  } else ctrlKeys.delete(code);
+  if (ctrl !== !!ctrlKeys.size) send('modifier', { ctrl: !!ctrlKeys.size });
+}
+
+function inputKeyName(keycode) {
+  return settings.get('privacy') ? 'Hidden' : (keyNames[keycode] || 'Unknown');
+}
+
+let lastWheel = -Infinity;
+const inputHandlers = {
+  kd(e) {
+    trackCtrl(e, true);
+    const now = Date.now();
+    // Filter auto-repeat and let a key recover if its key-up was lost.
+    const prev = held.get(e.keycode);
+    const tick = performance.now();
+    held.set(e.keycode, tick);
+    if (prev !== undefined && tick - prev < 1100) return;
+    const kpm = stats.key(now);
+    if (now - lastKeyAt > 5 * 60 * 1000) typingSince = now;
+    lastKeyAt = now;
+    send('input', { t: 'kd', name: inputKeyName(e.keycode), kpm });
+  },
+  ku(e) {
+    trackCtrl(e, false);
+    held.delete(e.keycode);
+    send('input', { t: 'ku', name: inputKeyName(e.keycode) });
+  },
+  md(e) {
+    const tracked = trackButton(e.button, true);
+    reconcileCtrl(e);
+    if (!tracked) return;
+    closePopupsOnClick(e);
+    stats.click();
+    send('input', { t: 'md', b: e.button });
+  },
+  mu(e) {
+    if (drag && e.button === 1) endDrag();
+    reconcileCtrl(e);
+    trackButton(e.button, false);
+  },
+  mm: reconcileCtrl,
+  wh(e) {
+    reconcileCtrl(e);
+    if (!e.rotation) return;
+    const now = performance.now();
+    if (now - lastWheel < 100) return;
+    lastWheel = now;
+    send('input', { t: 'wh', r: e.rotation });
+  },
+};
+
+function recentSystemInput(lastPacket, now) {
+  const recent = at => at - lastPacket > 500 && now - at < 5000;
+  if (recent(lastKeyboardActivity)) return 'keyboard';
+  if (recent(lastCursorActivity)) return 'cursor';
+  return null;
 }
 
 function startHook() {
-  try {
-    const { uIOhook, UiohookKey } = require('uiohook-napi');
-    const names = {};
-    for (const [n, c] of Object.entries(UiohookKey)) if (names[c] == null) names[c] = n;
-
-    // The native hook can still deliver queued events after stopping.
-    const acceptingInput = () => hookRunning && !powerBlocks.size;
-    uIOhook.on('keydown', (e) => {
-      if (!acceptingInput()) return;
-      const now = Date.now();
-      // auto-repeat arrives every ~30-50ms while a key is held: ignore it. If a key-up was ever lost
-      // (hook hiccup, focus change, lock screen) the key works again after a short pause instead of never.
-      const prev = held.get(e.keycode);
-      if (prev) {
-        const gap = now - prev.t;
-        if (gap < 120) { prev.t = now; prev.slow = false; return; }                // auto-repeat
-        if (gap < 1100 && !prev.slow) { prev.t = now; prev.slow = true; return; } // the first repeat (Windows delay is up to 1 s)
-      }
-      held.set(e.keycode, { t: now, slow: false });
-      const kpm = stats.key(now);
-      if (now - lastKeyAt > 5 * 60 * 1000) typingSince = now;
-      lastKeyAt = now;
-      send('input', { t: 'kd', name: settings.get('privacy') ? 'Hidden' : (names[e.keycode] || 'Unknown'), kpm });
-      if (DEV) console.log('[hook] keydown received, kpm', kpm); // never logs which key
-    });
-    uIOhook.on('keyup', (e) => {
-      if (!acceptingInput()) return;
-      held.delete(e.keycode);
-      send('input', { t: 'ku', name: settings.get('privacy') ? 'Hidden' : (names[e.keycode] || 'Unknown') });
-    });
-    uIOhook.on('mousedown', (e) => {
-      if (!acceptingInput()) return;
-      closePopupsOnClick(e);
-      stats.click();
-      send('input', { t: 'md', b: e.button });
-    });
-    uIOhook.on('mouseup', (e) => {
-      if (drag && e.button === 1) endDrag();
-    });
-    let lastWheel = -Infinity;
-    uIOhook.on('wheel', (e) => {
-      if (!acceptingInput()) return;
-      const now = performance.now();
-      if (now - lastWheel < 100) return;
-      lastWheel = now;
-      send('input', { t: 'wh', r: e.rotation });
-    });
-    hook = uIOhook;
-    syncHook();
-  } catch (err) {
-    reportHookFailure(err);
-  }
+  const log = !app.isPackaged && process.env.PAWDESK_INPUT_LOG === '1' ? line => console.log('[input]', line) : null;
+  inputBackend = createInputBackend({
+    log,
+    recentActivity: recentSystemInput,
+    onInput: (type, event) => inputHandlers[type](event),
+    onState: onHookState,
+    onFailure: reportHookFailure,
+  });
+  syncHook();
 }
 
 function suspendInput(reason) {
   powerBlocks.add(reason);
   stopCursorPoll();
-  if (drag) endDrag(); // the mouse-up may be lost during sleep or lock
   stopHook();
-  held.clear();
-  send('input', { t: 'reset' });
+  resetInput();
 }
 
 function resumeInput(reason) {
@@ -484,7 +648,34 @@ function reminderTick() {
 
 /* ---------------------------------------------------------------- menus */
 
-function pushSettings() { send('settings', { ...settings.data }); }
+function pushSettings(data = { ...settings.data, opacity: opacityPreview ?? settings.get('opacity') }) {
+  send('settings', data);
+}
+
+function setOpacity(value, preview) {
+  if (!Number.isFinite(value)) return;
+  const opacity = normalizeOpacity(value);
+  const previous = opacityPreview ?? settings.get('opacity');
+  opacityPreview = preview ? opacity : null;
+  if (!preview && opacity !== settings.get('opacity')) settings.set('opacity', opacity);
+  if (opacity !== previous) pushSettings({ opacity });
+}
+
+function showPeekHint() {
+  if (settings.get('hoverFade') !== 'peek' || !hookRunning || settings.get('peekHintShown') || !tray || process.platform !== 'win32') return;
+  settings.set('peekHintShown', true);
+  showTrayBalloon(S().peekHint);
+}
+
+function setHoverFade(mode) {
+  if (mode !== 'off' && mode !== 'fade' && mode !== 'peek') return;
+  if (settings.get('hoverFade') === mode) return;
+  settings.set('hoverFade', mode);
+  if (mode !== 'off') settings.set('lastHoverFade', mode);
+  showPeekHint();
+  pushSettings({ hoverFade: mode });
+  rebuildMenus();
+}
 
 function toggleSetting(key) {
   settings.set(key, !settings.get(key));
@@ -496,10 +687,9 @@ function toggleSetting(key) {
       showTrayBalloon(S().lockHint);
     }
   }
-  if (key === 'autoUpdate' && updater) {
-    const enabled = settings.get(key);
-    updater.setAutoInstall(enabled);
-    if (enabled && updater.state.status === 'available') updater.download();
+  if (key === 'checkUpdates' && updater) {
+    if (settings.get(key)) updater.start();
+    else updater.stop();
   }
   pushSettings();
   rebuildMenus();
@@ -508,12 +698,14 @@ function toggleSetting(key) {
 function rebuildMenus() {
   if (!tray) return;
   const t = stats.today(), s = S();
-  const lines = [s.appName, s.todayLine(t.keys, t.clicks)];
+  const lines = [s.appName];
+  if (inputElevated) lines.push(s.trayInputElevated);
+  lines.push(s.todayLine(t.keys, t.clicks));
   if (settings.get('paused')) lines.push(s.trayPaused);
   if (settings.get('lockThrough')) lines.push(s.trayLock);
   if (hookFailed) lines.push(s.trayHookUnavailable);
   const up = updater?.state;
-  if (up?.status === 'ready') lines.push(settings.get('autoUpdate') ? s.updateReadyTip(up.version) : s.updateReadyManualTip(up.version));
+  if (up?.status === 'ready') lines.push(settings.get('checkUpdates') ? s.updateReadyTip(up.version) : s.updateReadyManualTip(up.version));
   tray.setToolTip(lines.join('\n'));
   if (trayWin && !trayWin.isDestroyed() && trayWin.isVisible()) trayWin.webContents.send('tray-open', trayState());
 }
@@ -575,7 +767,7 @@ function quitForUpdate(install) {
     if (quitStarted) return;
     clearTimeout(settings.timer); settings.timer = null;
     clearTimeout(stats.timer); stats.timer = null;
-    syncHook();
+    await syncHook();
     while (settings.pendingWrite || stats.pendingWrite) {
       await Promise.allSettled([settings.pendingWrite, stats.pendingWrite]);
     }
@@ -653,7 +845,8 @@ function closePopupsOnClick(e) {
   const now = Date.now();
   const point = { x: e.x, y: e.y };
   // Hook coordinates are physical on Windows and X11; popup bounds are in DIP.
-  const p = process.platform === 'darwin' ? point : screen.screenToDipPoint(point);
+  const p = e.x == null ? screen.getCursorScreenPoint() :
+    process.platform === 'darwin' ? point : screen.screenToDipPoint(point);
   function outside(panel, openedAt) {
     if (e.button === 2 && now - openedAt < 250) return false; // the opening click can arrive late
     const b = panel.getBounds();
@@ -663,12 +856,24 @@ function closePopupsOnClick(e) {
   if (trayWin?.isVisible() && outside(trayWin, trayOpenedAt)) closeTrayMenu();
 }
 
+function syncPopup() {
+  send('popup-open', menuOpen || !!trayWin?.isVisible());
+}
+
+function clearOpacityPreview() {
+  if (opacityPreview === null) return;
+  opacityPreview = null;
+  pushSettings({ opacity: settings.get('opacity') });
+}
+
 function closeMenu() {
   held.clear(); // a key-up that happened while the panel had focus can never leave a key stuck
   if (!menuOpen) return;
   menuOpen = false;
+  clearOpacityPreview();
+  if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) menuWin.hide();
+  syncPopup();
   if (!menuWin || menuWin.isDestroyed()) return;
-  if (menuWin.isVisible()) menuWin.hide();
   menuDestroyTimer = setTimeout(() => {
     menuDestroyTimer = null;
     if (!menuOpen) menuWin?.destroy();
@@ -683,6 +888,8 @@ function openMenu() {
   const bounds = clampPopupBounds({ ...cursor, width: MENU_W, height: MENU_H }, area);
   clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
   menuOpen = true;
+  syncPopup();
+  clearCtrl();
   if (menuWin && !menuWin.isDestroyed()) {
     menuWin.setBounds(bounds);
     if (!menuWin.webContents.isLoadingMainFrame()) menuWin.webContents.send('menu-open');
@@ -721,7 +928,9 @@ function openMenu() {
     if (menuWin !== panel) return;
     clearTimeout(menuDestroyTimer); menuDestroyTimer = null;
     menuWin = null; menuOpen = false;
-    });
+    clearOpacityPreview();
+    syncPopup();
+  });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key !== 'Escape' || (input.type !== 'keyDown' && input.type !== 'rawKeyDown')) return;
     e.preventDefault();
@@ -742,6 +951,7 @@ function trayState() {
   return {
     lang: settings.get('lang'), today: stats.today(), visible: !!win?.isVisible(),
     paused: !!settings.get('paused'), lockThrough: !!settings.get('lockThrough'),
+    hoverFade: settings.get('hoverFade') !== 'off',
     visibilityShortcutRegistered,
     update: updater ? { ...updater.state } : null,
   };
@@ -751,6 +961,7 @@ function closeTrayMenu() {
   if (!trayWin || trayWin.isDestroyed() || !trayWin.isVisible()) return;
   trayAnchor = null;
   trayWin.hide();
+  syncPopup();
   clearTimeout(trayDestroyTimer);
   trayDestroyTimer = setTimeout(() => { trayDestroyTimer = null; if (!trayWin?.isVisible()) trayWin?.destroy(); }, 60000);
 }
@@ -759,6 +970,7 @@ function openTrayMenu() {
   trayOpenedAt = Date.now();
   clearTimeout(trayDestroyTimer); trayDestroyTimer = null;
   trayAnchor = screen.getCursorScreenPoint();
+  clearCtrl();
   if (trayWin && !trayWin.isDestroyed()) {
     if (!trayWin.webContents.isLoadingMainFrame()) trayWin.webContents.send('tray-open', trayState());
     return;
@@ -774,7 +986,7 @@ function openTrayMenu() {
   panel.setAlwaysOnTop(true, 'screen-saver');
   keepPopupOnScreen(panel);
   panel.on('blur', closeTrayMenu);
-  panel.on('closed', () => { if (trayWin === panel) trayWin = null; });
+  panel.on('closed', () => { if (trayWin === panel) { trayWin = null; syncPopup(); } });
   panel.webContents.on('before-input-event', (e, input) => {
     if (input.key === 'Escape' && input.type === 'keyDown') { e.preventDefault(); closeTrayMenu(); }
   });
@@ -805,6 +1017,7 @@ function placeTrayMenu(height) {
   }
   if (!visible || anchor) {
     if (!visible) trayWin.show();
+    syncPopup();
     trayWin.focus();
     trayWin.moveTop();
   }
@@ -816,6 +1029,7 @@ function trayAction(action) {
     show: () => toggleVisible(),
     pause: () => { settings.set('paused', !settings.get('paused')); syncHook(); pushSettings(); rebuildMenus(); },
     lock: () => toggleSetting('lockThrough'),
+    fade: () => setHoverFade(settings.get('hoverFade') === 'off' ? settings.get('lastHoverFade') : 'off'),
     feed: () => { wake(); send('feed'); },
     pet: () => { wake(); act('spin'); },
     panel: () => { wake(); openMenu(); },
@@ -841,6 +1055,17 @@ function setMenuSetting({ key, value, preview }) {
   switch (key) {
     case 'scale':
       if (Number.isFinite(value)) setScale(value, preview === true);
+      return;
+    case 'opacity':
+      if (menuOpen && menuWin?.isVisible()) setOpacity(value, preview === true);
+      return;
+    case 'hoverFade':
+      setHoverFade(value);
+      return;
+    case 'peekStyle':
+      if (normalizePeekStyle(value) !== value || settings.get(key) === value) return;
+      settings.set(key, value);
+      pushSettings({ peekStyle: value });
       return;
     case 'volume': {
       if (!Number.isFinite(value)) return;
@@ -884,7 +1109,8 @@ function setupIpc() {
     quit: quitWithGoodbye,
     close: () => {}, // the handler below already closes the panel
   };
-  ipcMain.on('set-ignore', (e, v) => { if (fromPet(e)) setIgnore(!!v); });
+  ipcMain.on('set-ignore', (e, state) => { if (fromPet(e) && state) setIgnore(!!state.ignore, state.propActive === true); });
+  ipcMain.on('pointer-released', (e) => { if (fromPet(e) && ignoring === false) clearMouseButtons(); });
   ipcMain.on('drag-start', (e) => {
     if (!fromPet(e) || powerBlocks.size) return;
     if (menuOpen) closeMenu();
@@ -943,11 +1169,26 @@ app.on('second-instance', (_event, argv) => {
   if (!argv.includes('--startup')) toggleVisible(true);
 });
 
+app.on('web-contents-created', (_, contents) => {
+  contents.on('before-input-event', () => { lastKeyboardActivity = inputNow(); });
+});
+
 app.whenReady().then(() => {
   const dir = app.getPath('userData');
   const file = path.join(dir, 'settings.json');
   const defaults = existsSync(file) ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, lang: app.getLocale().startsWith('zh') ? 'zh' : 'en' };
   settings = new JsonStore(file, defaults);
+  settings.data.checkUpdates = settings.get('checkUpdates') === true;
+  if (Object.hasOwn(settings.data, 'autoUpdate')) {
+    delete settings.data.autoUpdate;
+    settings.save();
+  }
+  settings.data.opacity = normalizeOpacity(settings.get('opacity'));
+  settings.data.peekStyle = normalizePeekStyle(settings.get('peekStyle'));
+  if (!['off', 'fade', 'peek'].includes(settings.get('hoverFade'))) settings.data.hoverFade = DEFAULT_SETTINGS.hoverFade;
+  if (settings.get('lastHoverFade') !== 'peek') {
+    settings.data.lastHoverFade = settings.get('hoverFade') === 'peek' ? 'peek' : 'fade';
+  }
   if (!SKINS.includes(settings.get('skin'))) settings.set('skin', SKINS[0]);
   stats = new Stats(path.join(dir, 'stats.json'));
   const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
@@ -969,7 +1210,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   setTimeout(announceUpdated, 10000); // after an update the installer has only just finished; let things settle
-  updater.start();
+  if (settings.get('checkUpdates')) updater.start();
   startHook();
   visibilityShortcutRegistered = globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (process.argv.includes('--stats')) openStats();
@@ -986,22 +1227,22 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', (e) => e.preventDefault());
 
-app.on('before-quit', () => { quitting = quitStarted = true; });
+app.on('before-quit', () => { quitting = quitStarted = true; stopHook(); });
 
 app.on('will-quit', (e) => {
   globalShortcut.unregisterAll();
   stopCursorPoll();
   clearTimeout(menuDestroyTimer);
   clearTimeout(trayDestroyTimer);
-  stopHook();
-  if (updatingNow) return; // already saved in quitForUpdate
-  const writes = [settings?.pendingWrite, stats?.pendingWrite].filter(Boolean);
-  if (writes.length) {
-    // Finish any in-flight rename before writing the final snapshot synchronously.
+  const stopped = stopHook();
+  const pending = [stopped, settings?.pendingWrite, stats?.pendingWrite].filter(Boolean);
+  if (pending.length) {
+    // Finish native input cleanup and any in-flight rename before exiting.
     e.preventDefault();
-    Promise.all(writes).then(() => app.quit());
+    Promise.allSettled(pending).then(() => app.quit());
     return;
   }
+  if (updatingNow) return; // already saved in quitForUpdate
   settings?.save(true);
   stats?.save(true);
 });

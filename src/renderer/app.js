@@ -10,7 +10,7 @@
   const ctx = canvas.getContext('2d');
   const fx = new window.PawFX();
 
-  let settings = { scale: 1, skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, volume: 0.6, lang: 'zh' };
+  let settings = { scale: 1, opacity: 1, hoverFade: 'fade', peekStyle: 'cozy', skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, volume: 0.6, lang: 'zh' };
 
   /* ------------------------------------------------------------ state */
   // home position: paws resting on the keys (around F and J)
@@ -24,7 +24,7 @@
   const st = {
     t: 0, look: { x: 0, y: 0 }, eye: { x: 0, y: 0 }, blink: 0, lid: 0, happy: 0, surprise: 0, dizzy: 0, mouth: 0,
     dilate: 0.2, fever: 0, bubble: 0, headDrop: 0, headShake: 0, tilt: 0, earTwitch: [0, 0], earDroop: 0,
-    tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, bob: 0, spin: 0, spinPhase: 0,
+    tongue: 0, hiss: 0, huh: 0, cry: 0, shock: 0, tired: 0, coal: 0, cross: 0, crouch: 0, peek: 0, bob: 0, spin: 0, spinPhase: 0,
     jump: 0, jumpV: 0, squash: 0, squashV: 0, tailSpeed: 2, held: false, sleeping: false,
     paws: [mkPaw(S.keyPoint(0.36, 0.2)), mkPaw(S.keyPoint(0.55, 0.2))],
     mouse: { ox: 0, oy: 0, l: 0, r: 0, wheel: 0, x: S.MOUSE.x, y: S.MOUSE.y, gripped: false },
@@ -58,6 +58,20 @@
   let wasSleeping = false;
   let hover = null, ignoring = true;
   let pointerDown = null, lastClickT = -9, noClickUntil = 0;
+  let hasCursor = false, ctrl = false, popupOpen = false, pointerHeld = false, desktopPress = false, secondaryPointer = null;
+  let hookActive = false, fadePressed = false, immediatePass = false, goodbyeUntil = 0;
+  let fadeAmt = 0, fadeTarget = 0, fadeFrom = 0, fadeStart = 0;
+  let lookSince = null, leaveSince = null, fastSince = null, insideSince = null, closedAt = -Infinity;
+  let stroke = null, strokeUntil = -Infinity, gentleUntil = -Infinity;
+  let ctrlSince = null, ctrlOverride = false, ctrlFromPeek = false, ctrlKeyPending = false, awakeUntil = -Infinity;
+  let scrollUntil = -Infinity, turnStart = 0, turnAngle = 0;
+  const motion = [], MOTION_WINDOW = 0.12;
+  const dipScale = () => window.innerWidth / S.W;
+  const lens = { x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, size: 0.45 };
+  let lensSizeFrom = lens.size;
+  const PEEK_STYLES = { cozy: { cat: 0.85, desk: 0.22 }, clear: { cat: 0.50, desk: 0.16 } };
+  const PEEK_REACTION = 0.3;
+  const hoverFadeMode = () => settings.hoverFade === 'peek' && !hookActive ? 'fade' : settings.hoverFade;
   const prune = (arr, win) => { const t = now(); while (arr.length && t - arr[0] > win) arr.shift(); };
   const head = () => S.rig(st);
   const GRIP = 0; // paw anchor -> mouse centre: the palm lies on the mouse's back, the toes wrap over the buttons
@@ -124,7 +138,11 @@
     ctx.restore();
   }
   function greet() { if (hidden) return; T.wave = now() + 2; A.meow('short'); }
-  function bye() { T.cry = now() + 1.4; T.wave = now() + 2.6; A.meow('long'); }
+  function bye() {
+    T.cry = now() + 1.4; T.wave = goodbyeUntil = now() + 2.6;
+    if (settings.hoverFade !== 'off') updateHover();
+    A.meow('long');
+  }
   function soul() { // break time: a long, relaxed stretch with eyes closed and a few soft sparkles
     T.stretch = now() + 3.2; T.relax = now() + 3.2;
     const R = head();
@@ -210,7 +228,14 @@
       fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2, KB.THEMES[settings.kbTheme], p.strike ? p.strike.dur : 0);
     }
     if (!synthetic && !privatePress) heldKeys.set(name, t);
-    A.key(k.accent || k.mod);
+    if (settings.soundKeys) {
+      let kind = 'down';
+      if (!privatePress && !settings.privacy) {
+        if (name === 'Space') kind = 'spaceDown';
+        if (name === 'Enter' || name === 'NumpadEnter') kind = 'enterDown';
+      }
+      A.key(kind);
+    }
     if (settings.popMode) { T.pop = t + 0.2; A.pop(); }
     if (!streakStart || t - lastKeyT > 180) streakStart = t;
     lastKeyT = t;
@@ -222,6 +247,7 @@
     if (name === 'Backspace') { backspaces.push(t); prune(backspaces, 3); if (backspaces.length >= 7) huh(); }
   }
   function releaseKey(name) {
+    if (settings.soundKeys) A.keyUp(!settings.privacy && name === 'Space' ? 'spaceUp' : 'up');
     if (name === 'Hidden') {
       const press = privatePresses.shift();
       if (press) {
@@ -243,9 +269,24 @@
 
   function onInput(e) {
     switch (e.t) {
-      case 'kd': if (typeof e.kpm === 'number') kpm = e.kpm; pressKey(e.name); break;
+      case 'kd':
+        // The hook sends the modifier edge immediately before Ctrl's own (possibly private) key-down.
+        if (ctrl && !(ctrlKeyPending && (e.name === 'Hidden' || e.name === 'Ctrl' || e.name === 'CtrlRight'))) {
+          const resume = ctrlFromPeek && hoverFadeMode() === 'peek' && canFade(now()) && !pointerHeld && hover && isDragRegion(hover);
+          cancelCtrl();
+          if (resume) revealLens();
+        }
+        ctrlKeyPending = false;
+        if (typeof e.kpm === 'number') kpm = e.kpm;
+        pressKey(e.name); break;
       case 'ku': releaseKey(e.name); break;
-      case 'reset': releaseAll(); break;
+      case 'reset':
+        releaseAll();
+        hasCursor = ctrl = pointerHeld = desktopPress = false;
+        pointerDown = secondaryPointer = null;
+        resetFade();
+        updateHover();
+        break;
       case 'md': {
         wake(true); lastMouseUse = now();
         if (e.b === 1) st.mouse.l = 1; else if (e.b === 2) st.mouse.r = 1;
@@ -255,29 +296,79 @@
         if (settings.popMode) { T.pop = now() + 0.2; A.pop(); }
         break;
       }
-      case 'wh': lastMouseUse = now(); st.mouse.wheel += e.r > 0 ? 1 : -1; st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.r > 0 ? 1 : -1; wake(false); break;
+      case 'wh': scrollPeek(); lastMouseUse = now(); st.mouse.wheel += e.r > 0 ? 1 : -1; st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.r > 0 ? 1 : -1; wake(false); break;
     }
   }
 
   paw.on('input', (e) => { onInput(e); pokeLoop(); });
   paw.on('cursor', (c) => {
+    const hadCursor = hasCursor;
+    if (!hasCursor) { hasCursor = true; ignoring = null; }
     const t = now();
     const dx = c.x - cursor.x, dy = c.y - cursor.y;
     const d = Math.hypot(dx, dy);
-    const dt = Math.max(0.008, t - (cursor.lastT || t));
-    cursor.x = c.x; cursor.y = c.y; cursor.lastT0 = cursor.lastT; cursor.lastT = t; // the very first sample is not 'mouse use'
-    cursor.speed = cursor.speed * 0.7 + (d / dt) * 0.3;
-    if (d > 0.5 && cursor.lastT0) {
+    const scale = dipScale(), dip = d * scale;
+    const dt = Math.max(0.008, t - cursor.lastT);
+    const region = hitAt(c.x, c.y);
+    const moved = hadCursor && cursor.lastT > 0 && d > 0;
+    if (c.outsideHeld && !pointerDown && secondaryPointer === null && !st.held) desktopPress = true;
+    if (moved && settings.hoverFade !== 'off') {
+      // The main process omits stationary polls. Keep the pause before a new movement in the window.
+      if (!motion.length || dt > 0.032) motion.push({ t: t - Math.min(dt, 0.016), x: cursor.x * scale, y: cursor.y * scale });
+      motion.push({ t, x: c.x * scale, y: c.y * scale });
+      while (motion.length > 1 && motion[1].t <= t - MOTION_WINDOW) motion.shift();
+    }
+    cursor.x = c.x; cursor.y = c.y; cursor.lastT = t;
+    cursor.speed = cursor.speed * 0.7 + (moved ? dip / dt : 0) * 0.3;
+    if (moved && !pointerHeld && canFade(t) && !desktopPress) {
+      if (dip > 0.5) trackSpin(t, scale);
+      if (hover === 'head' && region === 'head') {
+        trackStroke(dx * scale, dy * scale, t, dt);
+        if (!suppressHover(t)) trackPet(dip);
+      } else stroke = null;
+    } else if (moved) { stroke = null; lastAngle = null; turnAngle = 0; }
+    if (moved && dip > 0.5) {
       cursor.moved = t;
       st.hand.ox = S.clamp(st.hand.ox + dx * 0.05, -18, 12); // the cat's intent; its paw moves, the mouse follows the paw
       st.hand.oy = S.clamp(st.hand.oy + dy * 0.05, -9, 9);
       lastMouseUse = t;
-      if (d > 3) wake(false);
-      trackSpin();
-      trackPet(d);
+      if (dip > 3) wake(false);
     }
-    updateHover();
+    updateHover(region);
     if (d > 0) pokeLoop(false); // just make sure the loop is awake; it keeps its own pace while the cursor moves
+  });
+  paw.on('modifier', (m) => {
+    const down = hookActive && !hidden && !popupOpen && m.ctrl;
+    if (down && !ctrl) {
+      ctrlSince = pointerHeld || pointerDown || secondaryPointer || heldKeys.size || privatePresses.length ? null : now();
+      ctrlKeyPending = true;
+    } else if (!down) {
+      if (ctrlOverride) awakeUntil = now() + 0.8;
+      cancelCtrl();
+    }
+    ctrl = down;
+    if (hoverFadeMode() === 'peek') updateHover();
+  });
+  paw.on('hook-active', (active) => {
+    hookActive = active;
+    if (!active) { ctrl = false; cancelCtrl(); }
+    if (settings.hoverFade === 'peek') updateHover();
+  });
+  paw.on('pointer-held', (held) => {
+    if (held && !pointerHeld) {
+      desktopPress = ignoring !== false && !pointerDown && secondaryPointer === null && !st.held;
+      if (!ctrlOverride) cancelCtrl();
+      stroke = null;
+      if (desktopPress) { lookSince = null; strokeUntil = awakeUntil = -Infinity; }
+    }
+    if (!held) desktopPress = false;
+    pointerHeld = held;
+    updateHover();
+  });
+  paw.on('popup-open', (open) => {
+    popupOpen = open;
+    if (open) { ctrl = false; cancelCtrl(); }
+    if (settings.hoverFade !== 'off') updateHover();
   });
   // a new version has been downloaded: a little gift box waits on the desk (click it to update now)
   const GIFT = { left: 30, right: 392, y: 372 };
@@ -308,15 +399,25 @@
     ctx.restore();
   }
 
-  paw.on('settings', (s) => {
+  function applySettings(s, initial = false) {
+    const visualOnly = Object.keys(s).every((key) => key === 'opacity' || key === 'hoverFade' || key === 'peekStyle');
     if ((s.privacy !== undefined && s.privacy !== settings.privacy) || (s.paused && !settings.paused)) releaseAll();
+    const opacityChanged = s.opacity !== undefined && s.opacity !== settings.opacity;
     settings = { ...settings, ...s };
-    st.showMouse = settings.showMouse;
-    A.configure(settings);
-    resize();
-    ignoring = null; updateHover(); // main may have reset click-through: re-announce our state
-    pokeLoop();
-  });
+    if (!visualOnly) {
+      st.showMouse = settings.showMouse;
+      A.configure(settings);
+      if (!initial) {
+        resize();
+        ignoring = null; // main may have reset click-through: re-announce our state
+      }
+    }
+    if (s.hoverFade === 'off') resetFade();
+    if (!initial && (!visualOnly || s.hoverFade !== undefined)) updateHover();
+    if (opacityChanged) canvas.style.opacity = settings.opacity;
+    if (!initial && (!visualOnly || (s.peekStyle !== undefined && fadeAmt > 0.001))) pokeLoop();
+  }
+  paw.on('settings', applySettings);
   paw.on('act', (kind) => {
     ({ greet, water, rest: soul, soul, bye, feed, spin: wiggle, wiggle, hiss })[kind]?.();
     pokeLoop();
@@ -325,21 +426,30 @@
     st.held = h;
     if (h) { T.meow = now() + 0.45; A.meow('short'); }                     // picked up: a little mew, big round eyes
     else { noClickUntil = now() + 0.4; st.squashV = 7; st.bob = 3; T.happy = now() + 0.6; } // set down: soft landing bounce
+    if (settings.hoverFade !== 'off') updateHover();
     pokeLoop();
   });
   paw.on('feed', () => { feed(); pokeLoop(); });
 
   /* ------------------------------------------------------------ pointer interactions */
-  function trackSpin() {
+  function trackSpin(t, scale) {
     const R = head();
     const dx = cursor.x - R.hx, dy = cursor.y - R.hy;
-    const r = Math.hypot(dx, dy);
-    if (r < 30 || r > 170) { lastAngle = null; return; }
+    const r = Math.hypot(dx, dy) * scale;
+    if (r < 30 || r > 170) { lastAngle = null; turnAngle = 0; return; }
     const a = Math.atan2(dy, dx);
     if (lastAngle != null) {
       let da = a - lastAngle;
       if (da > Math.PI) da -= Math.PI * 2; if (da < -Math.PI) da += Math.PI * 2;
       spinAcc += da;
+      if (settings.hoverFade !== 'off') {
+        if (t - turnStart > 0.6 || turnAngle * da < 0) { turnStart = t; turnAngle = 0; }
+        turnAngle += da;
+        if (Math.abs(turnAngle) >= Math.PI) {
+          awakeUntil = t + 1.2; wake(false);
+          turnStart = t; turnAngle = 0;
+        }
+      }
       if (Math.abs(spinAcc) > Math.PI * 2 * 3 && !on('dizzy')) { T.dizzy = now() + 3; spinAcc = 0; }
     }
     lastAngle = a;
@@ -351,11 +461,191 @@
       if (petAccum > 240) T.happy = now() + 1.2;
     }
   }
-  function updateHover() {
-    hover = hitAt(cursor.x, cursor.y);
-    const ig = !hover && !pointerDown && !st.held;
-    if (ig !== ignoring) { ignoring = ig; paw.send('set-ignore', ig); }
-    const style = hover === 'head' ? 'grab' : hover ? 'pointer' : 'default';
+  function trackStroke(dx, dy, t, dt) {
+    if (!stroke || t - stroke.t > 1.2) stroke = { x: 0, y: 0, ux: 0, uy: 0, length: 0, travel: 0, t: t - Math.min(dt, 0.016) };
+    stroke.x += dx; stroke.y += dy; stroke.travel += Math.hypot(dx, dy);
+    const length = Math.hypot(stroke.x, stroke.y);
+    const elapsed = t - stroke.t, speed = stroke.travel / Math.max(elapsed, 0.008);
+    if (!fadeTarget && length >= 4 && stroke.length + length >= 40 && speed >= 45 && speed <= 450) {
+      awakeUntil = t + 1.4; // one pass followed by a pause still gets the 1.2 s slow blink
+    }
+    if (length < 12) return;
+    const ux = stroke.x / length, uy = stroke.y / length;
+    const reversing = elapsed <= 1.2 && speed >= 45 && ux * stroke.ux + uy * stroke.uy < -0.17;
+    stroke.length = speed >= 45 && speed <= 450 ? stroke.length + length : 0;
+    if (reversing || (t < strokeUntil && speed >= 35)) {
+      wake(false);
+      if (reversing && t >= strokeUntil && fadeTarget && t - lastHeart > 0.7) { lastHeart = t; hearts(1); }
+      strokeUntil = t + 1.8;
+      gentleUntil = speed <= 120 ? t + 0.65 : -Infinity;
+    }
+    stroke.x = stroke.y = stroke.travel = 0;
+    stroke.ux = ux; stroke.uy = uy; stroke.t = t;
+  }
+
+  // Measure travel outside a moving 10 DIP deadzone. Small reversals during a slow
+  // read don't add up to a swipe, but a real change of direction still counts.
+  function intentSpeed(t) {
+    const start = t - MOTION_WINDOW;
+    while (motion.length > 1 && motion[1].t <= start) motion.shift();
+    if (motion.length < 2) return 0;
+    const p = motion[0], q = motion[1], jitter = 10;
+    const u = p.t < start ? (start - p.t) / (q.t - p.t) : 0;
+    let x = S.lerp(p.x, q.x, u), y = S.lerp(p.y, q.y, u), distance = 0;
+    for (let i = 1; i < motion.length; i++) {
+      const dx = motion[i].x - x, dy = motion[i].y - y, d = Math.hypot(dx, dy);
+      if (d <= jitter) continue;
+      distance += d - jitter;
+      x += dx * (1 - jitter / d); y += dy * (1 - jitter / d);
+    }
+    return distance > 0 ? (distance + jitter) / MOTION_WINDOW : 0;
+  }
+  const suppressHover = (t) => (immediatePass || fadeAmt > PEEK_REACTION) && t >= strokeUntil;
+
+  function setFadeTarget(target) {
+    if (target === fadeTarget) return;
+    fadeFrom = fadeAmt;
+    fadeStart = now();
+    fadeTarget = target;
+    if (!target) { closedAt = fadeStart; immediatePass = false; }
+    if (target && fadeAmt === 0) {
+      lens.x = lens.tx = cursor.x; lens.y = lens.ty = cursor.y;
+      lens.vx = lens.vy = 0; lens.size = 0.45;
+    }
+    lensSizeFrom = lens.size;
+    pokeLoop();
+  }
+
+  function advanceFade(t, dt) {
+    if (fadeAmt !== fadeTarget) {
+      const u = S.clamp((t - fadeStart) / (fadeTarget ? 0.26 : 0.22), 0, 1);
+      const e = fadeTarget ? ease(u) : u * u * (3 - 2 * u);
+      const amount = u === 1 ? fadeTarget : S.lerp(fadeFrom, fadeTarget, e);
+      lens.size = S.lerp(lensSizeFrom, fadeTarget ? 1 : lensSizeFrom * 0.70, e);
+      if (fadeAmt <= PEEK_REACTION && amount > PEEK_REACTION) {
+        hunt = 0;
+        if (huntPhase === 1) huntPhase = 0; // stop the wind-up, let an airborne cat land
+      }
+      fadeAmt = st.peek = amount;
+    }
+    if (lensMoving()) {
+      // Exact critically damped step for a fixed target, even after a long frame.
+      const tau = 0.07, decay = Math.exp(-dt / tau);
+      const dx = lens.x - lens.tx, dy = lens.y - lens.ty;
+      const ax = lens.vx + dx / tau, ay = lens.vy + dy / tau;
+      lens.x = lens.tx + (dx + ax * dt) * decay;
+      lens.y = lens.ty + (dy + ay * dt) * decay;
+      lens.vx = (lens.vx - ax * dt / tau) * decay;
+      lens.vy = (lens.vy - ay * dt / tau) * decay;
+      if (Math.hypot(lens.x - lens.tx, lens.y - lens.ty) < 0.05 && Math.hypot(lens.vx, lens.vy) < 1) {
+        lens.x = lens.tx; lens.y = lens.ty; lens.vx = lens.vy = 0;
+      }
+    }
+  }
+
+  function lensMoving() {
+    return fadeAmt > 0 && (lens.x !== lens.tx || lens.y !== lens.ty || lens.vx !== 0 || lens.vy !== 0);
+  }
+
+  function cancelCtrl() {
+    ctrlSince = null; ctrlOverride = ctrlFromPeek = ctrlKeyPending = false;
+  }
+
+  function resetFade() {
+    fadePressed = immediatePass = false;
+    cancelCtrl();
+    lookSince = leaveSince = fastSince = insideSince = null;
+    stroke = null; turnAngle = 0; motion.length = 0;
+    strokeUntil = gentleUntil = awakeUntil = scrollUntil = closedAt = -Infinity;
+    if (fadeAmt > 0) pokeLoop();
+    fadeAmt = fadeTarget = st.peek = 0;
+    ignoring = null;
+  }
+
+  function canFade(t) {
+    return !hidden && !popupOpen && !pointerDown && secondaryPointer === null &&
+      !st.held && !fishCatch && t >= T.eat && t >= goodbyeUntil;
+  }
+
+  function scrollPeek() {
+    const t = now(), mode = hoverFadeMode();
+    if (ctrl && !ctrlOverride) cancelCtrl(); // Ctrl + scrolling belongs to the current target
+    if (mode === 'off' || ctrl || !hover || !isDragRegion(hover) || !canFade(t) ||
+        pointerHeld || fadePressed || t < Math.max(awakeUntil, strokeUntil)) return;
+    scrollUntil = t + 0.25; // keep successive wheel packets on their original desktop target
+    revealLens();
+  }
+
+  function revealLens() {
+    setFadeTarget(1);
+    immediatePass = true; // wheel packets and Ctrl chords keep their target during the opening
+    updateHover();
+    pokeLoop();
+  }
+
+  function updateFade(mode, propActive, t) {
+    const scale = dipScale();
+    const near = hasCursor && !propActive && (!!hover || S.nearPet(st, cursor.x, cursor.y, (fadeTarget ? 18 : 6) / scale));
+    if (!near || mode !== 'fade') fadePressed = false;
+    if (mode === 'peek' && near && ctrl && !ctrlOverride && ctrlSince !== null && t - ctrlSince >= 0.2 &&
+        !pointerHeld && !settings.lockThrough) {
+      ctrlFromPeek = fadeTarget && ignoring === true;
+      ctrlOverride = true;
+    }
+    const blocked = desktopPress ? hidden || popupOpen : !canFade(t) || fadePressed || pointerHeld ||
+      (mode === 'peek' && ctrlOverride) || t < Math.max(strokeUntil, awakeUntil);
+    if (blocked || propActive) {
+      lookSince = leaveSince = fastSince = null;
+      setFadeTarget(0);
+      return;
+    }
+    if (!near) {
+      lookSince = fastSince = null;
+      if (fadeTarget) {
+        leaveSince ??= t;
+        const close = S.nearPet(st, cursor.x, cursor.y, 80 / scale);
+        if (t - leaveSince >= (close ? 0.3 : 0.05)) setFadeTarget(0);
+      }
+      return;
+    }
+    leaveSince = null;
+    // Remember the last in-range sample through the leave delay and shrink-out.
+    if (fadeTarget) { lens.tx = cursor.x; lens.ty = cursor.y; }
+    const desk = hover === 'keyboard' || hover === 'mouse' || (!hover && cursor.y >= S.KQ.tl.y - 12);
+    const speed = intentSpeed(t);
+    const limit = fadeTarget ? 600 : (desk ? 300 : 220);
+    if (!desktopPress && t >= scrollUntil && speed > limit) {
+      lookSince = null;
+      fastSince ??= t;
+      // A quick return to the start of a line is still reading.
+      if (hover !== 'body' || t - fastSince >= 0.18) setFadeTarget(0);
+      return;
+    }
+    fastSince = null;
+    lookSince ??= t;
+    let dwell = desk ? 0.25 : 0.32;
+    if (hover === 'head') dwell = stroke?.length >= 12 && t - stroke.t < 1.2 ? 0.9 : 0.42;
+    if (t - closedAt < 1) dwell = 0.12;
+    if (desktopPress) dwell = 0.08;
+    if (t - lookSince >= dwell) setFadeTarget(1);
+  }
+
+  function updateHover(region = hasCursor ? hitAt(cursor.x, cursor.y) : null) {
+    const t = now();
+    if (region) insideSince ??= t;
+    else insideSince = null;
+    hover = region;
+    const propActive = !isDragRegion(hover) || !isDragRegion(pointerDown?.region) || !isDragRegion(secondaryPointer?.region);
+    const mode = hoverFadeMode();
+    if (mode !== 'off') updateFade(mode, propActive && !desktopPress, t);
+    const scrolling = t < scrollUntil && !ctrl;
+    const clickThrough = fadeTarget && (immediatePass || fadeAmt >= 0.75) && hover && (scrolling ||
+      (mode === 'peek' && t - insideSince >= 0.12));
+    const ig = hidden || desktopPress || (!propActive && (settings.lockThrough || !!clickThrough ||
+      (!hover && !pointerDown && secondaryPointer === null && !st.held)));
+    if (ig !== ignoring) { ignoring = ig; paw.send('set-ignore', { ignore: ig, propActive }); }
+    const passing = mode !== 'off' && t - insideSince < 0.08 && cursor.speed > 400;
+    const style = ig || passing ? 'default' : hover === 'head' ? 'grab' : hover ? 'pointer' : 'default';
     if (canvas.style.cursor !== style) canvas.style.cursor = style;
   }
   function hitAt(x, y) {
@@ -379,6 +669,7 @@
     fx.emit('fish', x0, y0, { vx: 0, vy: 0, life: 99, size: 13 });
     fishCatch = { p: fx.parts[fx.parts.length - 1], t0: now(), x0, y0,
       dur: rnd(0.8, 0.95), height: rnd(97, 112), jumped: false, gulp: -1 };
+    if (settings.hoverFade !== 'off') updateHover();
   }
   function updateFish(dt, tn) {
     const f = fishCatch; if (!f) return;
@@ -446,23 +737,53 @@
 
   const evPos = (e) => ({ x: e.clientX * S.W / window.innerWidth, y: e.clientY * S.W / window.innerWidth });
   const isDragRegion = (region) => region !== 'prop' && region !== 'gift';
+  function resyncAfterDrag() {
+    if (!hidden) { ignoring = null; updateHover(); }
+  }
+  canvas.addEventListener('pointermove', (e) => {
+    // Windows forwards mouse moves without button flags while the window is click-through.
+    if (ignoring !== false || !e.isTrusted || e.pointerType !== 'mouse' || e.buttons !== 0) return;
+    if (pointerHeld) paw.send('pointer-released');
+    if (pointerDown || secondaryPointer !== null) cancelPointer(e);
+  });
   canvas.addEventListener('pointerdown', (e) => {
+    if (desktopPress) return;
+    if (!ctrlOverride) cancelCtrl();
     pokeLoop();
     const ep = evPos(e); cursor.x = ep.x; cursor.y = ep.y;
     const region = hitAt(ep.x, ep.y);
     if (!region) return;
-    if (e.button === 2) { paw.send('context-menu'); return; }
-    if (e.button !== 0 || pointerDown) return;
-    pointerDown = { region, id: e.pointerId };
-    if (isDragRegion(region)) paw.send('drag-start');
+    const mode = hoverFadeMode();
+    const fadeEnabled = mode !== 'off';
+    hasCursor = true;
+    if (mode === 'fade' && isDragRegion(region)) fadePressed = true;
+    if (mode === 'peek') awakeUntil = now() + 0.8;
+    if (e.button === 2) {
+      if (fadeEnabled) updateHover();
+      paw.send('context-menu');
+      return;
+    }
+    if (pointerDown) return;
+    if (e.button === 0) {
+      pointerDown = { region, id: e.pointerId };
+      if (isDragRegion(region)) paw.send('drag-start');
+    } else {
+      if (!fadeEnabled) return;
+      secondaryPointer = { region, id: e.pointerId };
+    }
     try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (fadeEnabled) updateHover();
   });
   window.addEventListener('pointerup', async (e) => {
+    if (secondaryPointer?.id === e.pointerId) { secondaryPointer = null; updateHover(); }
     if (!pointerDown || pointerDown.id !== e.pointerId || (e.button !== 0 && (e.buttons & 1))) return; // left released (even if another button went up last)
     const region = pointerDown.region; pointerDown = null;
+    if (hoverFadeMode() === 'peek') awakeUntil = now() + 0.8;
     if (isDragRegion(region)) {
-      if (await paw.invoke('drag-end')) return;
+      const moved = await paw.invoke('drag-end').finally(resyncAfterDrag);
+      if (moved) return;
     } else {
+      updateHover();
       const { x, y } = evPos(e);
       if (hitAt(x, y) !== region) return;
     }
@@ -471,14 +792,18 @@
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     if (!hover) return;
-    e.preventDefault();
-    if (e.ctrlKey) paw.send('scale-step', e.deltaY < 0 ? 1 : -1);
-    else { st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.deltaY > 0 ? 1 : -1; }
+    if (e.ctrlKey) {
+      if (ignoring !== false) return;
+      e.preventDefault(); paw.send('scale-step', e.deltaY < 0 ? 1 : -1);
+    }
+    else { scrollPeek(); st.mouse.wheel += e.deltaY > 0 ? 1 : -1; lastMouseUse = now(); st.mouse.wheelT = lastMouseUse; st.mouse.wheelDir = e.deltaY > 0 ? 1 : -1; }
   }, { passive: false });
   function cancelPointer(e) {
+    if (secondaryPointer?.id === e.pointerId) { secondaryPointer = null; updateHover(); }
     if (!pointerDown || pointerDown.id !== e.pointerId) return;
     const region = pointerDown.region; pointerDown = null;
-    if (isDragRegion(region)) paw.invoke('drag-end').catch(() => {});
+    if (isDragRegion(region)) paw.invoke('drag-end').catch(() => {}).finally(resyncAfterDrag);
+    else updateHover();
   }
   window.addEventListener('pointercancel', cancelPointer);
   canvas.addEventListener('lostpointercapture', cancelPointer);
@@ -554,6 +879,8 @@
     const t = (st.t += dt);
     const tn = now();
     const idle = tn - lastInput;
+    advanceFade(tn, dt);
+    const peeking = suppressHover(tn);
     const R = head();
 
     // --- moods
@@ -589,7 +916,7 @@
     st.coal = approach(st.coal, siamese ? (tiredOverride != null ? tiredOverride : S.clamp(streak / 1800, 0, 1)) : 0, 0.5, dt); // 挖煤: face darkens with work
     st.cross = approach(st.cross, siamese && (tn - lastKeyT < 0.8 || moyu) ? 1 : 0, 5, dt);        // siamese squint-cross when focusing close
     // 圆头耄耋: hisses at a cursor that rushes at its face
-    if (maodie && !on('hiss') && tn > maodieCool && cursor.speed > 700 && Math.hypot(cursor.x - R.hx, cursor.y - R.hy) < 110 && tn - cursor.moved < 0.1) { maodieCool = tn + 6; hiss(); }
+    if (!peeking && maodie && !on('hiss') && tn > maodieCool && cursor.speed > 700 && Math.hypot(cursor.x - R.hx, cursor.y - R.hy) < 110 && tn - cursor.moved < 0.1) { maodieCool = tn + 6; hiss(); }
 
     st.spin = 0;
     // gentle wiggle sway, and an occasional curious head tilt (upright most of the time)
@@ -598,21 +925,21 @@
     st.headTilt = approach(st.headTilt || 0, on('tilt') ? 0.07 * (st.tiltDir || 1) : st.huh > 0.5 ? 0.08 : 0, 4, dt);
 
     // petting -> purr + kneading
-    petAccum = Math.max(0, petAccum - dt * 120);
+    petAccum = Math.max(0, petAccum - dt * (tn < gentleUntil && tn - cursor.moved < 0.14 ? 45 : 120));
     const shouldPurr = (on('happy') && petAccum > 180) || tn - HAND.t0 < HAND.dur;
     if (shouldPurr !== purring) { purring = shouldPurr; A.purr(purring); }
     if (shouldPurr && tn - lastHeart > 0.7) { lastHeart = tn; hearts(1, R); }
     spinAcc *= Math.exp(-dt * 0.6);
 
     // slow blink ("I love you" in cat) when the cursor rests on the head
-    if (hover === 'head' && tn - cursor.moved > 1.2 && !on('slowBlink') && tn > slowBlinkCool && !sleeping) {
+    if (!peeking && hover === 'head' && tn - cursor.moved > 1.2 && !on('slowBlink') && tn > slowBlinkCool && !sleeping) {
       T.slowBlink = tn + 1.3; slowBlinkCool = tn + 7;
       delayHearts(1, 700);
     }
 
     // hunting: a busy cursor near the cat -> crouch, butt wiggle, swipe
     const cdist = Math.hypot(cursor.x - R.bx, cursor.y - 200);
-    const tempting = !hover && cdist > 70 && cdist < 200 && cursor.speed > 260 && tn - cursor.moved < 0.15 && tn - lastKeyT > 1.5 && !sleeping && !st.held;
+    const tempting = !peeking && !hover && cdist > 70 && cdist < 200 && cursor.speed > 260 && tn - cursor.moved < 0.15 && tn - lastKeyT > 1.5 && !sleeping && !st.held;
     if (huntPhase === 0) {
       hunt = tempting ? hunt + dt : Math.max(0, hunt - dt * 0.8);
       if (hunt > 0.9 && tn > huntCool) { huntPhase = 1; huntT = tn; }
@@ -638,7 +965,7 @@
     else {
       // priority: a moving mouse > the key just typed > the cursor, lazily
       let tx = cursor.x, ty = cursor.y;
-      const mouseActive = tn - cursor.moved < 0.9;
+      const mouseActive = peeking || tn - cursor.moved < 0.9;
       if (!mouseActive && lastKeyPos && tn - lastKeyT < 1.6) { tx = lastKeyPos.x; ty = lastKeyPos.y; }
       const dx = tx - R.hx, dy = ty - (R.hy + 6);
       lx = dx / (Math.abs(dx) + 70); ly = dy / (Math.abs(dy) + 70);
@@ -859,6 +1186,7 @@
     const scale = (w / S.W) * dpr;
     const width = Math.round(w * dpr), height = Math.round(h * dpr);
     if (width === canvas.width && height === canvas.height && scale === pxScale && w === viewW && h === viewH) return;
+    if (w !== viewW) { motion.length = 0; stroke = null; lastAngle = null; cursor.lastT = 0; }
     pxScale = scale; viewW = w; viewH = h;
     if (width !== canvas.width) canvas.width = width;
     if (height !== canvas.height) canvas.height = height;
@@ -867,15 +1195,50 @@
   }
   window.addEventListener('resize', resize);
 
+  function drawPeekLens(catOpacity) {
+    const scale = viewW / S.W;
+    const core = Math.min(62 * scale, 56 * Math.pow(scale, 0.7)) / scale;
+    const outer = Math.min(118, core + 52 * Math.pow(scale, -0.2));
+    const oval = 0.74;
+
+    ctx.save();
+    ctx.translate(lens.x, lens.y);
+    ctx.scale(1, oval);
+    const mask = ctx.createRadialGradient(0, 0, core * lens.size, 0, 0, outer * lens.size);
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24;
+      const kept = S.lerp(0.08, catOpacity, u * u * (3 - 2 * u));
+      mask.addColorStop(u, `rgba(0,0,0,${1 - kept})`);
+    }
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.globalAlpha = fadeAmt;
+    ctx.fillStyle = mask;
+    ctx.fillRect(-lens.x - 1, -lens.y / oval - 1, canvas.width / pxScale + 2, canvas.height / (pxScale * oval) + 2);
+    ctx.restore();
+  }
+
   function render() {
     const th = KB.THEMES[settings.kbTheme] || KB.THEMES.latte;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
     S.setCat(window.PawRigs && window.PawRigs[settings.skin] ? settings.skin : 'siamese');
-    const R = S.drawWorld(ctx, st, th, { showMouse: settings.showMouse, base: '../../' });
+    const opts = { showMouse: settings.showMouse, base: '../../' };
+    const style = fadeAmt > 0.001 ? PEEK_STYLES[settings.peekStyle] : null;
+    let R;
+    if (style) {
+      // The lens also fades the desk. Compensate so it lands at the style's desk opacity outside it.
+      const catAlpha = style === PEEK_STYLES.cozy ? S.lerp(style.cat, 0.55, S.clamp(dipScale() - 1, 0, 1)) : style.cat;
+      const deskAlpha = S.lerp(1, style.desk, fadeAmt) / S.lerp(1, catAlpha, fadeAmt);
+      const water = fx.prop?.kind === 'water';
+      R = S.drawFadedWorld(ctx, st, th, opts, fx, deskAlpha, !water);
+      drawPeekLens(catAlpha);
+      if (water) fx.drawProp(ctx, st);
+    } else {
+      R = S.drawWorld(ctx, st, th, opts);
+    }
     const tn = now(); drawGift(ctx, tn, Math.min(0.1, tn - (drawGift.t || tn))); drawGift.t = tn;
     drawHand(ctx, R);
-    fx.draw(ctx, st, R);
+    if (!style) fx.draw(ctx, st, R);
   }
 
   // adaptive frame rate: full speed while something is happening, much less while idle/asleep
@@ -889,11 +1252,18 @@
     clearTimeout(loopTimer); loopTimer = null;
     if (frameId === null) frameId = requestAnimationFrame(frame);
   }
+  document.addEventListener('visibilitychange', () => {
+    if (!ctrl) return;
+    ctrl = false; cancelCtrl();
+    if (hoverFadeMode() === 'peek') updateHover();
+  });
   paw.on('visible', (v) => {
     hidden = !v; lastDraw = now();
     releaseAll(); pointerDown = null; st.held = false;
+    hasCursor = ctrl = pointerHeld = desktopPress = false;
+    secondaryPointer = null; resetFade();
     if (!v) { purring = false; A.purr(false); petAccum = 0; if (fishCatch) { fishCatch.p.life = 0; fishCatch = null; st.catching = false; } }
-    ignoring = true; hover = null; // main re-armed click-through; the next cursor sample re-evaluates hover
+    updateHover(); // main re-armed click-through; the next cursor sample re-evaluates hover
     if (v === true) pokeLoop();
     else {
       clearTimeout(loopTimer); loopTimer = null;
@@ -905,7 +1275,7 @@
   function frameInterval(t) {
     // 60 fps only while something is really moving (typing, petting, fish, drag); eyes following the
     // cursor look fine at 40; idle breathing/tail at 24; asleep 10 - keeps the GPU cost of the transparent window low
-    const action = t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
+    const action = fadeAmt !== fadeTarget || lensMoving() || t - HAND.t0 < HAND.dur || t - lastKeyT < 1.2 || t - lastMouseUse < 0.3 && st.mouse.gripped || fx.parts.some((p) => p.type !== 'z') || fx.caps.length || pointerDown || st.held || fishCatch
       || st.paws.some((p) => Math.abs(p.vx) + Math.abs(p.vy) + Math.abs(p.vz) > 25); // a paw still swinging (e.g. back from the mouse) must not stutter
     const lively = t - cursor.moved < 1.2 || t - lastInput < 3;
     return action ? 1 / 60 : lively ? 1 / 40 : st.sleeping ? 1 / 10 : 1 / 24;
@@ -933,8 +1303,9 @@
     } else frameId = requestAnimationFrame(frame);
   }
 
+  canvas.style.opacity = settings.opacity;
   resize();
-  if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) { settings = { ...settings, ...s }; st.showMouse = settings.showMouse; A.configure(settings); } }).catch(() => {});
+  if (paw.invoke) paw.invoke('get-settings').then((s) => { if (s) applySettings(s, true); }).catch(() => {});
 
   // exposed for the preview/test harness
   window.__paw = {
