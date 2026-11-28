@@ -81,23 +81,121 @@
   // keys physically held right now: name -> time it went down (memory only)
   const heldKeys = new Map();
   const privateKeys = ['F', 'J', 'D', 'K'];
-  const LETTER_KEYS = 'QWERTYUIOPASDFGHJKLZXCVBNM'.split('');
-  // Stand-ins for letters in the icon / meow keycap styles: random, so they say nothing about the key.
-  const ICONS = {
-    latte: ['\u{1F43E}', '\u{1F41F}', '❤', '⭐', '☁', '♪', '☕', '\u{1F36A}'],
-    breathe: ['❄', '\u{1F4A7}', '☁', '⭐', '\u{1F43E}', '\u{1F41F}', '♪', '✨'],
-    rgb: ['✨', '⭐', '⚡', '\u{1F308}', '\u{1F43E}', '❤', '♪', '\u{1F48E}'],
-    reactive: ['\u{1F4AB}', '✨', '\u{1F43E}', '⭐', '\u{1F41F}', '❤', '♪', '\u{1F4A5}'],
-    retro: ['✦', '♪', '❦', '★', '⁂', '☘', '\u{1F43E}', '✉'],
-    sakura: ['\u{1F338}', '\u{1F33A}', '\u{1F380}', '\u{1F497}', '\u{1F43E}', '\u{1F338}', '✨', '\u{1F496}'],
+  // Natural touch-typing choreography for masked stream presses: never correlated with the real key.
+  // The keyboard faces the cat (180 deg rotated): left-hand keys sit under paws[1], right-hand under paws[0].
+  const SOFT_HANDS = [
+    { paw: 1, home: ['D', 'F'], rows: ['QWERT', 'ASDFG', 'ZXCVB'] },
+    { paw: 0, home: ['J', 'K'], rows: ['YUIOP', 'HJKL', 'NM'] },
+  ];
+  const ROW_STAGGER = [0, 0.25, 0.75];
+  const CORE_HOME = new Set(['S', 'D', 'F', 'G', 'H', 'J', 'K', 'L']);
+  const EDGE_KEYS = new Set(['Q', 'A', 'Z', 'P']);
+  const SOFT_NEXT = SOFT_HANDS.map(({ rows }) => {
+    const nodes = [];
+    rows.forEach((row, r) => {
+      for (let c = 0; c < row.length; c++) nodes.push({ key: row[c], r, x: c + ROW_STAGGER[r] });
+    });
+    const map = Object.create(null);
+    for (const a of nodes) {
+      const opts = [];
+      let total = 0;
+      for (const b of nodes) {
+        if (b.key === a.key) continue;
+        const dr = Math.abs(b.r - a.r), dx = Math.abs(b.x - a.x);
+        if (dr > 1 || dx > 1.05) continue;
+        // Stay on the home row area most of the time; rarely jump to the top or bottom row.
+        let w = dr === 0 ? (a.r === 1 ? 4.0 : 1.3) : (b.r === 1 ? 3.8 : b.r === 0 ? 0.55 : 0.35);
+        if (CORE_HOME.has(b.key)) w *= 1.35;
+        else if (EDGE_KEYS.has(b.key)) w *= 0.65;
+        total += w;
+        opts.push([b.key, total]);
+      }
+      map[a.key] = { opts, total };
+    }
+    return map;
+  });
+  const softDance = { hand: 0, pos: ['F', 'J'], lastT: -9, sameStreak: 0 };
+  function pickSoftKey(t, mouseBusy) {
+    const dt = t - softDance.lastT;
+    if (dt > 2.2) {
+      softDance.pos[0] = SOFT_HANDS[0].home[Math.random() < 0.5 ? 0 : 1];
+      softDance.pos[1] = SOFT_HANDS[1].home[Math.random() < 0.5 ? 0 : 1];
+      softDance.sameStreak = 0;
+      softDance.hand = mouseBusy ? 0 : (Math.random() < 0.5 ? 0 : 1);
+    } else if (mouseBusy) {
+      softDance.sameStreak = softDance.hand === 0 ? softDance.sameStreak + 1 : 0;
+      softDance.hand = 0;
+    } else {
+      // Alternate hands most of the time; slow taps linger briefly on one paw, fast typing enters a drumbeat.
+      const maxSame = dt > 0.42 ? 3 : 2;
+      const altProb = dt < 0.11 || st.flow > 0.72 ? 0.88 : dt > 0.42 ? 0.46 : 0.72;
+      if (softDance.sameStreak >= maxSame || Math.random() < altProb) {
+        softDance.hand = 1 - softDance.hand;
+        softDance.sameStreak = 0;
+      } else {
+        softDance.sameStreak++;
+      }
+    }
+    const h = softDance.hand;
+    const prev = softDance.pos[h];
+    const sameHandTap = dt <= 2.2 && softDance.sameStreak > 0;
+    const doubleProb = sameHandTap && dt < 0.35 ? 0.16 : (!sameHandTap && dt <= 2.2 ? 0.08 : 0);
+    let key = prev;
+    if (Math.random() >= doubleProb) {
+      const { opts, total } = SOFT_NEXT[h][prev];
+      const r = Math.random() * total;
+      key = opts[opts.length - 1][0];
+      for (let j = 0; j < opts.length; j++) {
+        if (r <= opts[j][1]) { key = opts[j][0]; break; }
+      }
+    }
+    softDance.pos[h] = key;
+    softDance.lastT = t;
+    return { name: key, paw: SOFT_HANDS[h].paw };
+  }
+  // Stand-ins for masked letters in stream mode: quiet theme stamps (~85%), rare shiny icons (~15%), or meow words.
+  const QUIET_STAMPS = {
+    latte: ['paw', 'bean', 'spark4', 'heart'],
+    breathe: ['bubble', 'paw', 'flake', 'spark4'],
+    rgb: ['prism', 'paw', 'spark4', 'ring'],
+    reactive: ['ring', 'paw', 'leaf', 'spark4'],
+    retro: ['aster', 'paw', 'dots3', 'spark4'],
+    sakura: ['petal', 'paw', 'blossom', 'heart'],
   };
-  const MEOW = { zh: ['喵', '咪', '呜', '呼', '嗷', '喵~', '咪咪', '喵呜'], en: ['meow', 'mew', 'mrr', 'purr', 'nya', 'mrow', 'prr', 'mew~'] };
-  let lastSoft = '';
-  function softLabel() {
-    const set = settings.keycapStyle === 'meow' ? MEOW[settings.lang === 'en' ? 'en' : 'zh'] : ICONS[settings.kbTheme] || ICONS.latte;
+  const ICONS = {
+    latte: ['\u{1F43E}', '\u{1F41F}', '\u2615', '\u{1F36A}', '\u{1F950}', '\u{1F36E}', '\u{1F36F}', '\u{1F375}', '\u2764', '\u2B50', '\u2601', '\u266A'],
+    breathe: ['\u2744', '\u{1F4A7}', '\u2601', '\u{1F319}', '\u2B50', '\u2728', '\u{1F43E}', '\u{1F41F}', '\u{1F40B}', '\u{1F41A}', '\u{1F30A}', '\u266A'],
+    rgb: ['\u2728', '\u2B50', '\u26A1', '\u{1F308}', '\u{1F48E}', '\u{1F43E}', '\u{1F52E}', '\u{1F3AE}', '\u{1F3B5}', '\u{1F320}', '\u{1F4AB}', '\u{1F49C}'],
+    reactive: ['\u{1F4AB}', '\u2728', '\u{1F43E}', '\u{1F340}', '\u{1F331}', '\u{1F33F}', '\u{1F375}', '\u{1F41F}', '\u2B50', '\u{1F49A}', '\u266A', '\u{1F4A5}'],
+    retro: ['\u2726', '\u266A', '\u2766', '\u2605', '\u2042', '\u2618', '\u{1F43E}', '\u2709', '\u2712', '\u2740', '\u{1F4DC}', '\u2615'],
+    sakura: ['\u{1F338}', '\u{1F33A}', '\u{1F380}', '\u{1F497}', '\u{1F43E}', '\u2728', '\u{1F496}', '\u{1F361}', '\u{1F353}', '\u{1F337}', '\u{1F98B}', '\u{1F3B6}'],
+  };
+  const MEOW = {
+    zh: ['喵', '咪', '呜', '喵呜', '咪咪', '呼噜', '咕噜', '嗷呜', '喵~', '哒', '嗒嗒', '咔哒', '啪嗒', '嘿咻', '呼呼'],
+    en: ['meow', 'mew', 'mrr', 'purr', 'nya', 'mrow', 'prr', 'mew~', 'tap', 'tik', 'pat', 'boop'],
+  };
+  const SHINY_CHANCE = 0.15;
+  let lastSoft = '', lastQuiet = '', lastShiny = '';
+  function pickNoTwin(set, prev) {
     let pick;
-    do pick = set[Math.floor(Math.random() * set.length)]; while (set.length > 1 && pick === lastSoft); // no twin in a row
-    return (lastSoft = pick);
+    do pick = set[Math.floor(Math.random() * set.length)]; while (set.length > 1 && pick === prev);
+    return pick;
+  }
+  function softCap() {
+    if (settings.keycapStyle === 'meow') {
+      const set = MEOW[settings.lang === 'en' ? 'en' : 'zh'];
+      const label = (lastSoft = pickNoTwin(set, lastSoft));
+      return { label, accent: false, opts: { kind: 'meow' } };
+    }
+    const theme = settings.kbTheme;
+    if (Math.random() < SHINY_CHANCE) {
+      const set = ICONS[theme] || ICONS.latte;
+      const label = (lastShiny = pickNoTwin(set, lastShiny));
+      return { label, accent: true, opts: { kind: 'shiny' } };
+    }
+    const set = QUIET_STAMPS[theme] || QUIET_STAMPS.latte;
+    const mark = (lastQuiet = pickNoTwin(set, lastQuiet));
+    return { label: '', accent: false, opts: { kind: 'quiet', mark } };
   }
   const privatePresses = []; // FIFO: main sends the same name for every private key event
   let privateInput = false, coverPhase = 0, coverChangedAt = -Infinity, nextCoverPeek = Infinity;
@@ -351,10 +449,16 @@
       return;
     }
     const rawName = name;
-    let privatePress;
+    let privatePress, softPaw = -1;
     if (name === 'Hidden') {
-      // an anonymous letter lands on a random letter key; a fully private key on a few fixed home keys
-      name = soft ? LETTER_KEYS[Math.floor(Math.random() * LETTER_KEYS.length)] : privateKeys[privAlt++ % privateKeys.length];
+      // an anonymous letter walks naturally across touch-typing keys; a fully private key stays on fixed home keys
+      if (soft) {
+        const step = pickSoftKey(t, settings.showMouse && t - lastMouseUse < 0.8);
+        name = step.name;
+        softPaw = step.paw;
+      } else {
+        name = privateKeys[privAlt++ % privateKeys.length];
+      }
       privatePress = { name, soft }; // distinct holder even when another press uses the same cap
       privatePresses.push(privatePress);
     }
@@ -389,7 +493,7 @@
     st.keysDown[k.name] = true;
     st.keyHeat[k.name] = 1;
     const target = S.keyPoint(k.u, k.v);
-    const i = choosePaw(target, t);
+    const i = softPaw >= 0 ? softPaw : choosePaw(target, t);
     const p = st.paws[i];
     // the paw lands exactly on the key; far keys make the body lean over (see update)
     const dist = Math.hypot(p.x - target.x, p.y - target.y);
@@ -417,17 +521,21 @@
     st.bob = 1.6;
     const skipCap = arrowRepeat && t - arrowPose.lastCapT < 0.8;
     if (settings.showKeycaps && name !== 'Unknown' && !skipCap) {
-      let label = privatePress?.soft && !settings.privacy ? softLabel() : '•'; // a cute stand-in for an anonymous letter
-      if (!settings.privacy && !privatePress) {
+      const th = KB.THEMES[settings.kbTheme];
+      const delay = p.strike ? p.strike.dur : 0;
+      if (privatePress?.soft && !settings.privacy) {
+        const cap = softCap();
+        fx.cap(cap.label, target.x, target.y - 4, cap.accent, th, delay, cap.opts);
+      } else if (!settings.privacy && !privatePress) {
         const combo = new Set();
         for (const [n] of heldKeys) {
           if (n !== name && KB.MODIFIER_NAMES[n]) combo.add(KB.labelFor(n));
         }
         combo.add(KB.labelFor(name));
-        label = [...combo].join('+');
+        const label = [...combo].join('+');
+        // the cap pops when the toe actually hits the key, not while the paw is still in the air
+        fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2, th, delay);
       }
-      // the cap pops when the toe actually hits the key, not while the paw is still in the air
-      fx.cap(label, target.x, target.y - 4, k.accent || label.length > 2, KB.THEMES[settings.kbTheme], p.strike ? p.strike.dur : 0);
       if (arrowDir) arrowPose.lastCapT = t;
     }
     if (!synthetic && !privatePress) heldKeys.set(name, t);
@@ -521,6 +629,7 @@
     arrowPose.until = -9; arrowPose.count = 0; arrowPose.lastDir = null;
     T.enterNod = T.copyPerk = T.stamp = T.undo = T.tabGlance = T.saveSmile = T.bkspTilt = 0;
     lastKeyPos = null; lastPawT = -9;
+    softDance.lastT = -9; softDance.sameStreak = 0;
   }
   paw.on('private-input', ({ on }) => {
     if (privateInput === on) return;
@@ -1673,6 +1782,10 @@
     queueStep(at, () => onInput({ t: 'kd', name }));
     queueStep(at + hold, () => onInput({ t: 'ku', name }));
   }
+  function devSoft(at = 0, hold = 0.06) {
+    queueStep(at, () => onInput({ t: 'kd', name: 'Hidden', soft: true }));
+    queueStep(at + hold, () => onInput({ t: 'ku', name: 'Hidden', soft: true }));
+  }
   function devChord(mod, keys, spacing = 0.14) {
     queueStep(0, () => onInput({ t: 'kd', name: mod }));
     keys.forEach((k, idx) => devTap(k, 0.04 + idx * spacing, 0.06));
@@ -1702,6 +1815,11 @@
     } else if (kind === 'cooldown') {
       kpmOverride = 210; kpm = 210; st.flow = 0.72; peakFlow = 0.72; flowCooled = false;
       devTap('F', 0, 0.06);
+    } else if (kind === 'streamStamps' || kind === 'streamMeow') {
+      settings.keycapStyle = kind === 'streamMeow' ? 'meow' : 'icons';
+      const gaps = [0, 0.5, 0.98, 1.18, 1.36, 1.54, 1.72, 1.9, 2.02, 2.12, 2.22, 2.32, 2.42, 2.52];
+      gaps.forEach((d, idx) => (idx === 7 ? devTap('Space', d, 0.06) : devSoft(d, 0.06)));
+      devTap('Enter', 2.7, 0.07);
     }
     pokeLoop();
   }
@@ -1722,6 +1840,7 @@
       ['space', 'Space'], ['copy', 'Ctrl+C'], ['paste', 'Ctrl+V'], ['stamp', 'Ctrl+V×4'],
       ['undo', 'Ctrl+Z'], ['undo3', 'Ctrl+Z×3'], ['tab', 'Tab'], ['arrows', 'Arrows'],
       ['save', 'Ctrl+S'], ['flow1', 'Flow L1'], ['flow2', 'Flow L2'], ['flow3', 'Flow L3'], ['cooldown', 'Cool-down'],
+      ['streamStamps', 'Stream stamps'], ['streamMeow', 'Stream meow'],
     ]) {
       const button = document.createElement('button');
       button.textContent = label;

@@ -6,6 +6,7 @@
   const FONT = '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
   const LINE = '#2b2630';
   const CAP_SIZE = 22, CAP_DEPTH = 4, CAP_PAD = 12, CAP_SCALE = 3;
+  const STAMP_SIZE = 17, STAMP_DEPTH = 3, MEOW_MAX_WIDTH = 38;
   const CAP_LIFE = 1, CAP_GRAVITY = 260, CAP_CACHE_LIMIT = 48;
   // Match the keyboard's rainbow backlight, with intermediate colors for the legend.
   const RGB_STOPS = ['#ff91bb', '#ffc37e', '#f4e887', '#77edbb', '#77ccff', '#af95ff'];
@@ -53,7 +54,7 @@
     ctx.textBaseline = 'middle';
   }
 
-  function makeRainbowLegend(label, font, width, legend) {
+  function makeRainbowLegend(label, font, width, legend, maxWidth = width - 8) {
     // Only the small legend area needs one frame per color.
     const ctx = capContext(width, CAP_SIZE * RGB_FRAMES.length);
     setLegend(ctx, font);
@@ -61,9 +62,102 @@
     RGB_FRAMES.forEach((color, i) => {
       ctx.shadowColor = color;
       ctx.fillStyle = mixColor(color, legend, 0.3);
-      ctx.fillText(label, width / 2, (i + 0.5) * CAP_SIZE, width - 8);
+      ctx.fillText(label, width / 2, (i + 0.5) * CAP_SIZE, maxWidth);
     });
     return ctx.canvas;
+  }
+
+  function drawStampMark(ctx, mark, color, accentMark, face) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    switch (mark) {
+      case 'bean':
+        ctx.rotate(-0.45);
+        S.ell(ctx, 0, 0, 3.3, 4.2); ctx.fillStyle = color; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -3.4); ctx.bezierCurveTo(1.1, -1.1, -1.1, 1.1, 0, 3.4);
+        ctx.strokeStyle = face; ctx.lineWidth = 1.1; ctx.stroke();
+        break;
+      case 'spark4':
+        S.star(ctx, 0, 0, 4.2); ctx.fillStyle = color; ctx.fill();
+        break;
+      case 'heart':
+        S.heart(ctx, 0, -3.4, 6.8); ctx.fillStyle = accentMark; ctx.fill();
+        break;
+      case 'bubble':
+        ctx.save(); ctx.globalAlpha *= 0.24;
+        S.ell(ctx, -0.8, 0.6, 3.0, 3.0); ctx.fillStyle = accentMark; ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = color; ctx.lineWidth = 1.1;
+        S.ell(ctx, -0.8, 0.6, 3.0, 3.0); ctx.stroke();
+        S.ell(ctx, 2.7, -2.5, 1.2, 1.2); ctx.stroke();
+        S.ell(ctx, -1.8, -0.4, 0.8, 0.55, -0.5); ctx.fillStyle = '#ffffff'; ctx.fill();
+        break;
+      case 'flake':
+        ctx.strokeStyle = color; ctx.lineWidth = 1.05;
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI) / 3, dx = Math.cos(a) * 3.7, dy = Math.sin(a) * 3.7;
+          ctx.beginPath(); ctx.moveTo(-dx, -dy); ctx.lineTo(dx, dy); ctx.stroke();
+        }
+        S.ell(ctx, 0, 0, 1.1, 1.1); ctx.fillStyle = accentMark; ctx.fill();
+        break;
+      case 'prism':
+        ctx.beginPath(); ctx.moveTo(0, -4.1); ctx.lineTo(3.3, 0); ctx.lineTo(0, 4.1); ctx.lineTo(-3.3, 0); ctx.closePath();
+        ctx.fillStyle = color; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -4.1); ctx.lineTo(1.1, 0); ctx.lineTo(0, 4.1); ctx.lineTo(-1.1, 0); ctx.closePath();
+        ctx.fillStyle = accentMark; ctx.fill();
+        break;
+      case 'ring':
+        ctx.strokeStyle = color; ctx.lineWidth = 1.05; S.ell(ctx, 0, 0, 3.9, 2.6); ctx.stroke();
+        ctx.strokeStyle = accentMark; ctx.lineWidth = 0.95; S.ell(ctx, 0, 0, 1.9, 1.3); ctx.stroke();
+        break;
+      case 'leaf':
+        ctx.rotate(-0.35);
+        ctx.beginPath(); ctx.moveTo(-3.5, 1.4); ctx.quadraticCurveTo(-1.2, -3.3, 3.7, -1.5);
+        ctx.quadraticCurveTo(1.3, 3.3, -3.5, 1.4); ctx.closePath();
+        ctx.fillStyle = color; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-2.9, 1.1); ctx.quadraticCurveTo(0.2, -0.3, 2.4, -0.95);
+        ctx.strokeStyle = face; ctx.lineWidth = 0.85; ctx.stroke();
+        break;
+      case 'aster':
+        ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI) / 3 + Math.PI / 6, dx = Math.cos(a) * 3.5, dy = Math.sin(a) * 3.5;
+          ctx.beginPath(); ctx.moveTo(-dx, -dy); ctx.lineTo(dx, dy); ctx.stroke();
+        }
+        break;
+      case 'dots3':
+        ctx.fillStyle = color;
+        for (const [dx, dy] of [[0, -2.2], [-2.3, 1.85], [2.3, 1.85]]) { S.ell(ctx, dx, dy, 1.2, 1.2); ctx.fill(); }
+        break;
+      case 'petal':
+        ctx.beginPath(); ctx.moveTo(-2.4, 3.2); ctx.bezierCurveTo(-3.9, 0.2, -1.8, -3.2, 1.0, -3.4);
+        ctx.quadraticCurveTo(1.2, -1.7, 2.6, -2.4); ctx.bezierCurveTo(4.1, 0.4, 1.1, 2.9, -2.4, 3.2); ctx.closePath();
+        ctx.fillStyle = accentMark; ctx.fill();
+        break;
+      case 'blossom':
+        ctx.fillStyle = accentMark;
+        for (let i = 0; i < 5; i++) {
+          const a = (i * Math.PI * 2) / 5 - Math.PI / 2;
+          S.ell(ctx, Math.cos(a) * 2.15, Math.sin(a) * 2.15, 1.5, 1.15, a); ctx.fill();
+        }
+        S.ell(ctx, 0, 0, 1.1, 1.1); ctx.fillStyle = face; ctx.fill();
+        break;
+      default: // soft mini paw print
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, -0.45);
+        ctx.bezierCurveTo(-1.75, -0.45, -2.55, 0.8, -2.45, 1.95);
+        ctx.bezierCurveTo(-2.35, 3.1, -1.05, 3.4, 0, 2.85);
+        ctx.bezierCurveTo(1.05, 3.4, 2.35, 3.1, 2.45, 1.95);
+        ctx.bezierCurveTo(2.55, 0.8, 1.75, -0.45, 0, -0.45);
+        ctx.closePath(); ctx.fill();
+        for (const [tx, ty, r] of [[-2.8, -0.55, -0.35], [-1.0, -2.3, -0.12], [1.0, -2.3, 0.12], [2.8, -0.55, 0.35]]) {
+          S.ell(ctx, tx, ty, 0.85, 1.1, r); ctx.fill();
+        }
+        break;
+    }
+    ctx.restore();
   }
 
   function makeCapRing(th) {
@@ -86,76 +180,147 @@
     return ctx.canvas;
   }
 
-  function makeCapSprite(label, accent, th) {
+  function makeCapSprite(label, accent, th, kind = 'key') {
     const { id, line } = th;
     const round = id === 'retro', rgb = id === 'rgb', sakura = id === 'sakura';
-    let face = accent ? th.accent : th.key;
-    let side = accent ? th.accentSide : th.keySide;
-    let legend = accent ? th.accentLegend : th.legend;
-    if (rgb) {
-      face = accent ? mixColor(th.key, th.mod, 0.35) : th.key;
-      side = accent ? th.modSide : th.keySide;
-    } else if (id === 'reactive' && !accent) {
-      face = mixColor(th.key, th.accent, 0.58);
-      side = th.modSide;
-    } else if (sakura) {
-      face = mixColor(th.accentSide, th.line, accent ? 0.5 : 0.3);
-      side = accent ? th.accentLegend : th.line;
-      legend = '#ffffff';
+    const quiet = kind === 'quiet', shiny = kind === 'shiny', meow = kind === 'meow';
+    const capH = quiet ? STAMP_SIZE : CAP_SIZE;
+    const depth = quiet ? STAMP_DEPTH : CAP_DEPTH;
+
+    let face, side, legend, markCol, accentMark;
+    if (quiet) {
+      side = th.keySide;
+      if (rgb) {
+        face = mixColor(th.key, th.case, 0.35);
+        markCol = mixColor(th.accent, th.legend, 0.45);
+        accentMark = th.accent;
+      } else if (sakura) {
+        face = mixColor(th.key, th.mod, 0.32);
+        markCol = mixColor(th.legend, th.accentSide, 0.45);
+        accentMark = mixColor(th.accent, th.accentSide, 0.35);
+      } else if (id === 'reactive') {
+        face = mixColor(th.key, th.caseTop, 0.4);
+        markCol = mixColor(th.legend, th.accentSide, 0.48);
+        accentMark = th.accentSide;
+      } else {
+        face = mixColor(th.key, th.caseTop, 0.35);
+        markCol = mixColor(th.legend, th.accentSide, 0.38);
+        accentMark = mixColor(th.accentSide, th.accent, 0.35);
+      }
+    } else {
+      const useAccent = shiny || accent;
+      face = useAccent ? th.accent : th.key;
+      side = useAccent ? th.accentSide : th.keySide;
+      legend = useAccent ? th.accentLegend : th.legend;
+      if (rgb) {
+        face = useAccent ? mixColor(th.key, th.mod, 0.35) : th.key;
+        side = useAccent ? th.modSide : th.keySide;
+      } else if (id === 'reactive' && !useAccent) {
+        face = mixColor(th.key, th.accent, 0.58);
+        side = th.modSide;
+      } else if (sakura) {
+        face = mixColor(th.accentSide, th.line, useAccent ? 0.5 : 0.3);
+        side = useAccent ? th.accentLegend : th.line;
+        legend = '#ffffff';
+      }
     }
 
-    const size = label.length === 1 ? 15 : label.length === 2 ? 13 : 11;
-    const font = `800 ${size}px ${FONT}`;
-    const measure = capMeasure ??= capContext(1, 1);
-    measure.font = font;
-    const width = label.length === 1 ? CAP_SIZE
-      : Math.min(116, Math.max(CAP_SIZE, Math.ceil(measure.measureText(label).width + 14)));
+    let font, width, maxTextW;
+    if (quiet) {
+      width = STAMP_SIZE;
+    } else {
+      const measure = capMeasure ??= capContext(1, 1);
+      if (shiny) {
+        font = `800 14px ${FONT}`;
+        measure.font = font;
+        width = Math.min(26, Math.max(CAP_SIZE, Math.ceil(measure.measureText(label).width + 8)));
+        maxTextW = width - 6;
+      } else if (meow) {
+        const chars = [...label].length;
+        const size = chars === 1 ? 14 : chars === 2 ? 12 : chars === 3 ? 10.5 : 9.5;
+        font = `800 ${size}px ${FONT}`;
+        measure.font = font;
+        width = chars === 1 ? CAP_SIZE
+          : Math.min(MEOW_MAX_WIDTH, Math.max(CAP_SIZE, Math.ceil(measure.measureText(label).width + 10)));
+        maxTextW = width - 6;
+      } else {
+        const size = label.length === 1 ? 15 : label.length === 2 ? 13 : 11;
+        font = `800 ${size}px ${FONT}`;
+        measure.font = font;
+        width = label.length === 1 ? CAP_SIZE
+          : Math.min(116, Math.max(CAP_SIZE, Math.ceil(measure.measureText(label).width + 14)));
+        maxTextW = width - 8;
+      }
+    }
     const spriteWidth = width + 2 * CAP_PAD;
-    const spriteHeight = CAP_SIZE + 2 * (CAP_PAD + CAP_DEPTH);
+    const spriteHeight = capH + 2 * (CAP_PAD + depth);
     const ctx = capContext(spriteWidth, spriteHeight);
     ctx.translate(spriteWidth / 2, spriteHeight / 2);
 
-    const y = -CAP_SIZE / 2;
-    capPath(ctx, width + 2, CAP_SIZE, y + CAP_DEPTH, round);
-    ctx.fillStyle = capShade(ctx, y + CAP_DEPTH, CAP_SIZE, side, side, mixColor(side, line, 0.65));
+    const y = -capH / 2;
+    capPath(ctx, width + (quiet ? 1.5 : 2), capH, y + depth, round);
+    ctx.fillStyle = capShade(ctx, y + depth, capH, side, side, mixColor(side, line, quiet ? 0.45 : 0.65));
     // Canvas shadow sizes are in backing pixels, even with a scaled transform.
     ctx.save();
-    const halo = rgb ? th.glow : id === 'breathe' ? th.light : null;
-    if (halo) {
-      ctx.shadowColor = halo + 'dc'; ctx.shadowBlur = 8 * CAP_SCALE; ctx.fill();
+    if (!quiet) {
+      const halo = rgb ? th.glow : id === 'breathe' ? th.light : shiny ? (th.light || th.glow) : null;
+      if (halo) {
+        ctx.shadowColor = halo + (shiny ? 'c4' : 'dc'); ctx.shadowBlur = (shiny ? 6 : 8) * CAP_SCALE; ctx.fill();
+      }
     }
-    ctx.shadowColor = line + '85'; ctx.shadowBlur = 5 * CAP_SCALE;
-    ctx.shadowOffsetY = 3 * CAP_SCALE; ctx.fill();
+    ctx.shadowColor = line + (quiet ? '55' : '85'); ctx.shadowBlur = (quiet ? 3.5 : 5) * CAP_SCALE;
+    ctx.shadowOffsetY = (quiet ? 2 : 3) * CAP_SCALE; ctx.fill();
     ctx.restore();
-    ctx.lineWidth = 1; ctx.strokeStyle = line; ctx.stroke();
+    ctx.lineWidth = quiet ? 0.85 : 1;
+    ctx.strokeStyle = quiet ? mixColor(side, line, 0.55) : line;
+    ctx.stroke();
 
     const rimTop = rgb ? th.caseTop : mixColor(face, '#ffffff', 0.85);
-    capPath(ctx, width, CAP_SIZE, y, round);
-    ctx.fillStyle = capShade(ctx, y, CAP_SIZE, rimTop,
+    capPath(ctx, width, capH, y, round);
+    ctx.fillStyle = capShade(ctx, y, capH, rimTop,
       round ? th.mod : mixColor(face, rimTop, 0.4), round ? th.modSide : side);
     ctx.fill(); ctx.stroke();
-    const inset = round ? 2.4 : 1.5;
-    capPath(ctx, width - 2 * inset, CAP_SIZE - 2 * inset, y + inset, round);
-    ctx.fillStyle = capShade(ctx, y, CAP_SIZE, mixColor(face, '#ffffff', rgb || sakura ? 0.1 : 0.42),
-      face, mixColor(face, side, 0.26));
+    const inset = round ? (quiet ? 1.8 : 2.4) : (quiet ? 1.2 : 1.5);
+    capPath(ctx, width - 2 * inset, capH - 2 * inset, y + inset, round);
+    ctx.fillStyle = capShade(ctx, y, capH, mixColor(face, '#ffffff', rgb || (sakura && !quiet) ? 0.1 : 0.42),
+      face, mixColor(face, side, quiet ? 0.18 : 0.26));
     ctx.fill();
 
-    let rainbow, detail;
-    if (rgb) {
-      rainbow = makeRainbowLegend(label, font, width, th.legend);
-    } else {
-      setLegend(ctx, font);
-      ctx.fillStyle = legend;
-      ctx.fillText(label, 0, 0, width - 8);
+    if (shiny) {
+      ctx.save();
+      capPath(ctx, width - 2 * inset, capH - 2 * inset, y + inset, round);
+      ctx.clip();
+      const sheen = ctx.createLinearGradient(-width / 2, y, width / 2, y + capH);
+      sheen.addColorStop(0, 'rgba(255,255,255,0.42)');
+      sheen.addColorStop(0.45, 'rgba(255,255,255,0.06)');
+      sheen.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(-width / 2, y, width, capH);
+      ctx.restore();
     }
-    if (id === 'reactive') detail = ringSprite ??= makeCapRing(th);
-    if (sakura) detail = petalSprite ??= makeCapPetal(th);
+
+    let rainbow, detail;
+    if (quiet) {
+      drawStampMark(ctx, label, markCol, accentMark, face);
+    } else if (rgb && !shiny) {
+      rainbow = makeRainbowLegend(label, font, width, th.legend, maxTextW);
+    } else {
+      ctx.save();
+      setLegend(ctx, font);
+      if (rgb && shiny) { ctx.shadowColor = th.glow; ctx.shadowBlur = 3 * CAP_SCALE; }
+      ctx.fillStyle = legend;
+      ctx.fillText(label, 0, shiny ? 0.5 : 0, maxTextW);
+      ctx.restore();
+    }
+    if (!quiet && id === 'reactive') detail = ringSprite ??= makeCapRing(th);
+    if (!quiet && sakura) detail = petalSprite ??= makeCapPetal(th);
     return { body: ctx.canvas, rainbow, detail, width, id };
   }
 
-  function capSprite(label, accent, th) {
-    const key = `${th.id}:${accent ? 1 : 0}:${label}`;
-    const sprite = capSprites.get(key) || makeCapSprite(label, accent, th);
+  function capSprite(label, accent, th, kind = 'key') {
+    const key = kind === 'key' ? `${th.id}:${accent ? 1 : 0}:${label}` : `${th.id}:${kind[0]}:${label}`;
+    const sprite = capSprites.get(key) || makeCapSprite(label, accent, th, kind);
     capSprites.delete(key);
     capSprites.set(key, sprite);
     if (capSprites.size > CAP_CACHE_LIMIT) capSprites.delete(capSprites.keys().next().value);
@@ -165,6 +330,28 @@
   function drawCapSprite(ctx, sprite, x, y, scale = 1) {
     const w = sprite.width * scale / CAP_SCALE, h = sprite.height * scale / CAP_SCALE;
     ctx.drawImage(sprite, x - w / 2, y - h / 2, w, h);
+  }
+
+  function drawCapSparkle(ctx, c, x, y, fade) {
+    const base = ctx.globalAlpha, side = Math.sign(c.rot) || 1;
+    ctx.save();
+    const t1 = c.age / 0.44;
+    if (t1 > 0 && t1 < 1) {
+      const s1 = Math.sin(t1 * Math.PI);
+      ctx.globalAlpha = base * fade * s1 * 0.95;
+      ctx.fillStyle = c.sparkColor;
+      S.star(ctx, x + side * (9 + 8 * t1), y - 9 - 9 * t1, 4.2 * (0.45 + 0.55 * s1));
+      ctx.fill();
+    }
+    const t2 = (c.age - 0.06) / 0.36;
+    if (t2 > 0 && t2 < 1) {
+      const s2 = Math.sin(t2 * Math.PI);
+      ctx.globalAlpha = base * fade * s2 * 0.85;
+      ctx.fillStyle = '#ffffff';
+      S.star(ctx, x - side * (8 + 6 * t2), y - 3 - 7 * t2, 2.7 * (0.4 + 0.6 * s2));
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   function drawCapDetail(ctx, c, x, y, fade) {
@@ -226,22 +413,29 @@
     constructor() { this.parts = []; this.caps = []; this.prop = null; this.clipOrb = null; }
 
     /* ---------- keycaps flying out of the keyboard */
-    cap(label, x, y, accent, th, delay = 0) {
-      const sprite = capSprite(label, accent, th ?? root.PawKeyboard.THEMES.latte);
+    cap(label, x, y, accent, th, delay = 0, opts = null) {
+      const theme = th ?? root.PawKeyboard.THEMES.latte;
+      const kind = opts?.kind || 'key';
+      const quiet = kind === 'quiet', shiny = kind === 'shiny';
+      const sprite = capSprite(quiet ? (opts.mark || 'paw') : label, shiny ? true : accent, theme, kind);
       if (this.caps.length >= 4) this.caps.shift();
       const side = x < 216 ? -1 : 1; // fly outward, away from the face and paws
       // Allow for rotation, the initial pop, and the sakura petal's outward drift.
       const radius = Math.hypot(sprite.body.width, sprite.body.height) / (2 * CAP_SCALE);
       const popRoom = radius * 1.15;
-      const petalRoom = sprite.id === 'sakura' ? sprite.width / 2 + 27 : 0;
-      const endRoom = Math.max(radius, petalRoom);
-      const startX = S.clamp(x + side * 10, popRoom, S.W - popRoom);
+      const petalRoom = !quiet && sprite.id === 'sakura' ? sprite.width / 2 + 27 : 0;
+      const sparkleRoom = shiny ? sprite.width / 2 + 18 : 0;
+      const endRoom = Math.max(radius, petalRoom, sparkleRoom);
+      const startX = S.clamp(x + side * (quiet ? 8 : 10), popRoom, S.W - popRoom);
       const room = side < 0 ? startX : S.W - startX;
-      const speed = 78 + Math.random() * 30;
+      const speed = (quiet ? 62 : 78) + Math.random() * (quiet ? 24 : 30);
       const vx = Math.max(0, Math.min(speed, (room - popRoom) / 0.12, (room - endRoom) / CAP_LIFE));
       this.caps.push({
-        sprite, x: startX, y: y - 6, vx: side * vx, vy: -150 - Math.random() * 30 - Math.min(25, (speed - vx) * 0.28),
-        rot: side * 0.06, vr: side * (0.17 + Math.random() * 0.27), age: -delay,
+        sprite, x: startX, y: y - 6, vx: side * vx,
+        vy: (quiet ? -128 : -150) - Math.random() * (quiet ? 22 : 30) - Math.min(25, (speed - vx) * 0.28),
+        rot: side * (quiet ? 0.04 : 0.06), vr: side * ((quiet ? 0.12 : 0.17) + Math.random() * (quiet ? 0.18 : 0.27)),
+        age: -delay, alpha: quiet ? 0.86 : 1, shiny,
+        sparkColor: shiny ? mixColor(theme.light || theme.glow || '#ffe8a3', '#ffffff', 0.35) : null,
       });
     }
 
@@ -279,8 +473,16 @@
     }
 
     update(dt) {
-      for (const c of this.caps) c.age += dt;
-      while (this.caps.length && this.caps[0].age >= CAP_LIFE) this.caps.shift();
+      let capExpired = false;
+      for (const c of this.caps) {
+        c.age += dt;
+        if (c.age >= CAP_LIFE) capExpired = true;
+      }
+      if (capExpired) {
+        let live = 0;
+        for (const c of this.caps) if (c.age < CAP_LIFE) this.caps[live++] = c;
+        this.caps.length = live;
+      }
       let expired = false;
       for (const p of this.parts) {
         p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.life -= dt;
@@ -326,26 +528,27 @@
       const peak = 0.055, settle = 0.12;
       for (const c of this.caps) {
         const { age, sprite } = c;
-        if (age <= 0) continue;
+        if (age <= 0 || age >= CAP_LIFE) continue;
         const pop = age < peak ? 1.15 * (1 - (1 - age / peak) ** 3)
           : 1 + 0.15 * Math.max(0, (settle - age) / (settle - peak)) ** 2;
-        const tail = Math.min(1, (CAP_LIFE - age) / 0.38);
+        const tail = S.clamp((CAP_LIFE - age) / 0.38, 0, 1);
         const fade = tail * tail * (3 - 2 * tail);
         const scale = pop * (0.55 + 0.45 * fade);
         const x = c.x + c.vx * age;
         const y = c.y + c.vy * age + 0.5 * CAP_GRAVITY * age ** 2;
         if (sprite.detail) drawCapDetail(ctx, c, x, y, fade);
         ctx.save();
-        ctx.globalAlpha *= fade;
+        ctx.globalAlpha *= fade * (c.alpha ?? 1);
         ctx.translate(x, y); ctx.rotate(c.rot + c.vr * age); ctx.scale(scale, scale);
         drawCapSprite(ctx, sprite.body, 0, 0);
         if (sprite.rainbow) {
-          const frame = Math.floor(age / CAP_LIFE * RGB_FRAMES.length);
+          const frame = Math.min(RGB_FRAMES.length - 1, Math.floor(age / CAP_LIFE * RGB_FRAMES.length));
           const row = CAP_SIZE * CAP_SCALE;
           ctx.drawImage(sprite.rainbow, 0, frame * row, sprite.rainbow.width, row,
             -sprite.width / 2, -CAP_SIZE / 2, sprite.width, CAP_SIZE);
         }
         ctx.restore();
+        if (c.shiny && age < 0.46) drawCapSparkle(ctx, c, x, y, fade);
       }
     }
 
