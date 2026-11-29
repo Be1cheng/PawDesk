@@ -42,7 +42,7 @@ jobs:
           umask 077
           keychain="$RUNNER_TEMP/pawdesk-signing.keychain-db"
           certificate="$RUNNER_TEMP/pawdesk-signing.cer"
-          archive="$(mktemp "$RUNNER_TEMP/pawdesk-signing.XXXXXX")"
+          archive="$RUNNER_TEMP/pawdesk-signing.p12"
           trap 'rm -f "$archive"' EXIT
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
@@ -51,7 +51,10 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$archive" -k "$keychain" -P "$MAC_SIGN_P12_PASSWORD" -T /usr/bin/codesign
+          if ! security import "$archive" -t cert -f pkcs12 -k "$keychain" -P "$MAC_SIGN_P12_PASSWORD" -T /usr/bin/codesign; then
+            openssl pkcs12 -in "$archive" -passin env:MAC_SIGN_P12_PASSWORD -noout
+            exit 1
+          fi
           rm -f "$archive"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           security find-certificate -c 'PawDesk Self-Signed' -p "$keychain" > "$certificate"
