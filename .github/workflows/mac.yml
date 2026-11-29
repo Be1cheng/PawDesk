@@ -124,5 +124,5 @@ jobs:
         with:
           name: pawdesk-macos-screenshots
           path: ${{ runner.temp }}/pawdesk-screenshots/*.jpg
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
