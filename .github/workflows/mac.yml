@@ -78,7 +78,8 @@ jobs:
               bundle="dist/mac/PawDesk.app"
             fi
             cpu="$arch"
-            if [[ "$arch" == x64 ]]; then cpu=x86_64; fi
+            chip=apple-silicon
+            if [[ "$arch" == x64 ]]; then cpu=x86_64; chip=intel; fi
             echo "Verifying the $arch bundle"
             lipo "$bundle/Contents/MacOS/PawDesk" -verify_arch "$cpu"
             codesign --verify --deep --strict "$bundle"
@@ -91,8 +92,9 @@ jobs:
             unpacked="$bundle/Contents/Resources/app.asar.unpacked/node_modules"
             test -f "$unpacked/uiohook-napi/prebuilds/darwin-$arch/uiohook-napi.node"
             test -d "$unpacked/@koromix/koffi-darwin-$arch"
-            test -s "dist/PawDesk-$version-mac-$arch.dmg"
-            test -s "dist/PawDesk-$version-mac-$arch.zip"
+            test -s "dist/PawDesk-$version-mac-$chip.dmg"
+            test -s "dist/PawDesk-$version-mac-$chip.zip"
+            grep -Fq "PawDesk-$version-mac-$chip.zip" dist/latest-mac.yml
           done
           test -s dist/latest-mac.yml
 

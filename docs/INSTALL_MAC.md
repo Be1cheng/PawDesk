@@ -10,8 +10,10 @@ PawDesk 是免费开源的个人项目，没有购买苹果的付费开发者签
 
 点屏幕左上角的 苹果菜单 →「关于本机」：
 
-- 显示「芯片 Apple M…」或「芯片 Apple A…」：下载 `PawDesk-x.y.z-mac-arm64.dmg`
-- 显示「处理器 Intel…」：下载 `PawDesk-x.y.z-mac-x64.dmg`
+- 显示「芯片 Apple M…」或「芯片 Apple A…」：下载 `PawDesk-x.y.z-mac-apple-silicon.dmg`
+- 显示「处理器 Intel…」：下载 `PawDesk-x.y.z-mac-intel.dmg`
+
+v1.4.0 预览版的文件名分别使用 `arm64` 和 `x64`。
 
 `.zip` 文件是给更新用的，不需要下载。
 
@@ -83,8 +85,10 @@ PawDesk is a free, open-source personal project without Apple's paid developer s
 
 Apple menu → About This Mac:
 
-- "Chip Apple M…" or "Chip Apple A…": download `PawDesk-x.y.z-mac-arm64.dmg`
-- "Processor Intel…": download `PawDesk-x.y.z-mac-x64.dmg`
+- "Chip Apple M…" or "Chip Apple A…": download `PawDesk-x.y.z-mac-apple-silicon.dmg`
+- "Processor Intel…": download `PawDesk-x.y.z-mac-intel.dmg`
+
+The v1.4.0 preview uses `arm64` and `x64` in those file names, respectively.
 
 The `.zip` files are for updates; you don't need them.
 

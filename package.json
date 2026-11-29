@@ -27,6 +27,7 @@
     "dist:dir": "electron-builder --win --x64 --dir",
     "predist:mac": "bash scripts/prepare-mac.sh",
     "dist:mac": "electron-builder --mac --arm64 --x64 --publish never -c.mac.identity=- -c.afterSign=scripts/after-sign-mac.js",
+    "postdist:mac": "node scripts/name-mac-artifacts.js",
     "postinstall": "node node_modules/electron/install.js",
     "sprites": "python scripts/build_sprites.py siamese"
   },

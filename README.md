@@ -94,8 +94,10 @@ PawDesk 需要读取全局按键才能让猫跟着你打字，所以这里说清
 安装版可以自动更新，便携版有新版本时需要重新下载。
 
 macOS（预览版）：
-- `PawDesk-x.y.z-mac-arm64.dmg`：Apple 芯片（M1 及以后）的 Mac
-- `PawDesk-x.y.z-mac-x64.dmg`：Intel 芯片的 Mac
+- `PawDesk-x.y.z-mac-apple-silicon.dmg`：Apple 芯片（M1 及以后）的 Mac
+- `PawDesk-x.y.z-mac-intel.dmg`：Intel 芯片的 Mac
+
+v1.4.0 预览版的文件名分别使用 `arm64` 和 `x64`。
 
 打开 dmg，把 PawDesk 拖进「应用程序」。PawDesk 没有付费签名，第一次打开时 macOS 会拦一下：macOS 15 及以后在「系统设置 → 隐私与安全性」里点「仍要打开」，macOS 12–14 在应用上右键选「打开」。然后在「隐私与安全性 → 辅助功能」里打开 PawDesk，小猫就会跟着你打字。更新到新版本后可能需要重新授权一次。Mac 版有新版本时需要重新下载。
 
