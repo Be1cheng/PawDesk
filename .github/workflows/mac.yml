@@ -67,7 +67,7 @@ jobs:
 
       - run: npm run dist:mac
 
-      - name: Verify macOS bundles
+      - name: Verify macOS bundles (${{ env.PAWDESK_SIGN_ID != '' && 'self-signed' || 'ad-hoc' }})
         shell: bash
         run: |
           set -euo pipefail
@@ -144,10 +144,15 @@ jobs:
 
       - name: Smoke test the packaged arm64 app
         shell: bash
-        run: |
+        env:
+          PAWDESK_SMOKE_BUNDLE: dist/mac-arm64/PawDesk.app
+        run: &smoke-packaged-macos |
           set -euo pipefail
           log="$RUNNER_TEMP/packaged.stderr"
-          dist/mac-arm64/PawDesk.app/Contents/MacOS/PawDesk \
+          installed="$HOME/Applications/PawDesk.app"
+          mkdir -p "$HOME/Applications"
+          ditto "$PAWDESK_SMOKE_BUNDLE" "$installed"
+          "$installed/Contents/MacOS/PawDesk" \
             >"$RUNNER_TEMP/packaged.stdout" 2>"$log" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -157,7 +162,7 @@ jobs:
             echo 'The packaged app exited early.' >&2
             exit 1
           fi
-          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable' "$log"; then
+          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable|Input Monitoring unavailable' "$log"; then
             tail -40 "$log"
             exit 1
           fi
@@ -194,3 +199,33 @@ jobs:
           path: ${{ runner.temp }}/pawdesk-screenshots/*.jpg
           if-no-files-found: warn
           retention-days: 7
+
+  intel:
+    name: Intel launch
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: pawdesk-macos
+          path: ${{ runner.temp }}/pawdesk-macos
+
+      - name: Extract the Intel app
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP/pawdesk-macos"/PawDesk-*-mac-intel.zip)
+          if (( ${#archives[@]} != 1 )); then
+            echo 'Expected one Intel ZIP in the macOS build artifact.' >&2
+            exit 1
+          fi
+          ditto -x -k "${archives[0]}" "$RUNNER_TEMP/pawdesk-intel"
+          lipo "$RUNNER_TEMP/pawdesk-intel/PawDesk.app/Contents/MacOS/PawDesk" -verify_arch x86_64
+
+      - name: Smoke test the packaged Intel app
+        shell: bash
+        env:
+          PAWDESK_SMOKE_BUNDLE: ${{ runner.temp }}/pawdesk-intel/PawDesk.app
+        run: *smoke-packaged-macos
