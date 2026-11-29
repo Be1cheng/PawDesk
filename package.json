@@ -26,7 +26,7 @@
     "dist": "electron-builder --win --x64 --publish never",
     "dist:dir": "electron-builder --win --x64 --dir",
     "predist:mac": "bash scripts/prepare-mac.sh",
-    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never -c.mac.identity=- -c.afterSign=scripts/after-sign-mac.js",
     "postinstall": "node node_modules/electron/install.js",
     "sprites": "python scripts/build_sprites.py siamese"
   },
@@ -131,7 +131,7 @@
       "extendInfo": {
         "LSUIElement": true
       },
-      "identity": "-",
+      "identity": "PawDesk Self-Signed",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "artifactName": "PawDesk-${version}-mac-${arch}.${ext}",
