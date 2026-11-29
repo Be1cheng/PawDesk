@@ -31,7 +31,7 @@ jobs:
       - name: Verify macOS bundles
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           version="$(node -p 'require("./package.json").version')"
           for arch in arm64 x64; do
             bundle="dist/mac-$arch/PawDesk.app"
@@ -40,7 +40,7 @@ jobs:
             fi
             cpu="$arch"
             if [[ "$arch" == x64 ]]; then cpu=x86_64; fi
-            lipo -verify_arch "$cpu" "$bundle/Contents/MacOS/PawDesk"
+            lipo "$bundle/Contents/MacOS/PawDesk" -verify_arch "$cpu"
             codesign --verify --deep --strict "$bundle"
             unpacked="$bundle/Contents/Resources/app.asar.unpacked/node_modules"
             test -f "$unpacked/uiohook-napi/prebuilds/darwin-$arch/uiohook-napi.node"
@@ -55,6 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/unpackaged.stderr"
+          mkdir -p "$RUNNER_TEMP/snap"
           PAWDESK_PROFILE="$RUNNER_TEMP/p" PAWDESK_DEMO=1 \
             PAWDESK_SNAP="$RUNNER_TEMP/snap" PAWDESK_SNAP_N=12 \
             PAWDESK_MENU_SNAP="$RUNNER_TEMP/menu.png" npx --no-install electron . \
