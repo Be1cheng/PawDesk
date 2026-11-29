@@ -43,7 +43,8 @@ jobs:
           keychain="$RUNNER_TEMP/pawdesk-signing.keychain-db"
           certificate="$RUNNER_TEMP/pawdesk-signing.cer"
           archive="$RUNNER_TEMP/pawdesk-signing.p12"
-          trap 'rm -f "$archive"' EXIT
+          probe="$RUNNER_TEMP/pawdesk-signing-probe"
+          trap 'rm -f "$archive" "$probe"' EXIT
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
           printf '%s' "$MAC_SIGN_P12_BASE64" | base64 --decode > "$archive"
@@ -57,15 +58,19 @@ jobs:
           fi
           rm -f "$archive"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
           security find-certificate -c 'PawDesk Self-Signed' -p "$keychain" > "$certificate"
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$certificate"
 
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"PawDesk Self-Signed"$/ { print $2 }')"
+          identity="$(security find-identity -v -p codesigning | awk '/"PawDesk Self-Signed"$/ { print $2 }')"
           if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
             echo 'Expected one valid PawDesk Self-Signed identity.' >&2
             exit 1
           fi
           echo "::add-mask::$identity"
+          cp /usr/bin/true "$probe"
+          codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none "$probe"
+          codesign --verify --strict "$probe"
           printf 'PAWDESK_SIGN_ID=%s\nPAWDESK_SIGN_KEYCHAIN=%s\n' "$identity" "$keychain" >> "$GITHUB_ENV"
 
       - run: npm run dist:mac
@@ -177,7 +182,7 @@ jobs:
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/pawdesk-signing.keychain-db"
-          rm -f "$RUNNER_TEMP/pawdesk-signing.p12" "$RUNNER_TEMP/pawdesk-signing.cer"
+          rm -f "$RUNNER_TEMP/pawdesk-signing.p12" "$RUNNER_TEMP/pawdesk-signing.cer" "$RUNNER_TEMP/pawdesk-signing-probe"
           if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
 
       - uses: actions/upload-artifact@v7
