@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  *
  * Automatic checks are opt-in. Installed copies can download quietly and install on quit.
- * Portable copies offer the release page. Manual checks are available without opting in.
+ * Mac and portable copies offer a download link. Manual checks are available without opting in.
  */
 const { app, shell } = require('electron');
 const fs = require('fs');
@@ -13,12 +13,26 @@ const path = require('path');
 
 const RELEASES = 'https://github.com/Be1cheng/PawDesk/releases';
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const MAC = process.platform === 'darwin';
+
+function macDmgUrl(info) {
+  const chip = { arm64: 'apple-silicon', x64: 'intel' }[process.arch];
+  if (!chip || !Array.isArray(info.files)) return null;
+  const tag = encodeURIComponent(info.tag || `v${info.version}`);
+  const base = `${RELEASES}/download/${tag}/`;
+  for (const suffix of [chip, process.arch]) {
+    const name = `PawDesk-${info.version}-mac-${suffix}.dmg`;
+    const url = base + encodeURIComponent(name);
+    if (info.files.some(file => file?.url === name || file?.url === url)) return url;
+  }
+  return null;
+}
 
 function createUpdater({ settings, onChange, log = () => {} }) {
   const state = {
     status: 'idle', // idle | checking | latest | offline | available | downloading | ready | unsupported
     version: null, percent: 0, current: app.getVersion(),
-    portable: process.platform === 'darwin' || !!process.env.PORTABLE_EXECUTABLE_DIR, // open the release page for Mac and portable Windows builds
+    portable: MAC || !!process.env.PORTABLE_EXECUTABLE_DIR,
   };
   const automatic = () => settings.get('checkUpdates') === true;
   let checkTimer = null;
@@ -28,6 +42,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
   let downloading = false;
   let manualDownload = false;
   let releaseTag = null;
+  let macDownloadUrl = null;
   let au = null, installer = null;
   const testing = !app.isPackaged && !!process.env.PAWDESK_UPDATE_TEST &&
     existsSync(path.join(app.getAppPath(), 'dev-app-update.yml'));
@@ -128,6 +143,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
       if (result?.isUpdateAvailable) {
         const info = result.updateInfo;
         releaseTag = info.tag || null;
+        if (MAC) macDownloadUrl = macDmgUrl(info);
         set({ status: 'available', version: info.version, percent: 0 });
         if (automatic()) download();
       } else {
@@ -191,8 +207,10 @@ function createUpdater({ settings, onChange, log = () => {} }) {
       return;
     }
     if (state.status === 'available') {
-      if (state.portable) shell.openExternal(releaseUrl(state.version)).catch(() => {});
-      else download(true);
+      if (state.portable) {
+        const url = (MAC && macDownloadUrl) || releaseUrl(state.version);
+        shell.openExternal(url).catch(() => {});
+      } else download(true);
     }
   }
 
