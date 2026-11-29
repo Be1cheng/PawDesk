@@ -842,6 +842,23 @@ function showAbout() {
   }).then((r) => { if (r.response === 1) shell.openExternal('https://github.com/Be1cheng/PawDesk').catch(() => {}); });
 }
 
+async function offerMoveToApplications() {
+  if (!app.isPackaged || app.isInApplicationsFolder()) return false;
+  const version = app.getVersion();
+  if (settings.get('moveToApplicationsVersion') === version) return false;
+  settings.set('moveToApplicationsVersion', version);
+
+  const s = S();
+  const { response } = await dialog.showMessageBox({
+    type: 'question', message: s.moveToApplicationsTitle, detail: s.moveToApplicationsDetail,
+    buttons: [s.moveToApplicationsMove, s.moveToApplicationsLater], defaultId: 0, cancelId: 1,
+  });
+  if (response !== 0 || quitting) return false;
+  await settings.pendingWrite;
+  try { return app.moveToApplicationsFolder(); }
+  catch (err) { console.error('[applications]', err.message); return false; }
+}
+
 function iconImage() {
   return appIcon ??= nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'icon.png'));
 }
@@ -1345,7 +1362,7 @@ app.on('web-contents-created', (_, contents) => {
   contents.on('before-input-event', () => { lastKeyboardActivity = inputNow(); });
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const local = session.defaultSession;
   local.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   local.setPermissionCheckHandler(() => false);
@@ -1359,6 +1376,9 @@ app.whenReady().then(() => {
   settings = new JsonStore(file, defaults);
   const raw = settings.data;
   settings.data = normalizeSettings(raw, defaults);
+  if (MAC && typeof raw.moveToApplicationsVersion === 'string') {
+    settings.data.moveToApplicationsVersion = raw.moveToApplicationsVersion;
+  }
   inputPrivacy.configure(settings.get('privacyMode') === 'smart', false);
   if (JSON.stringify(settings.data) !== JSON.stringify(raw)) settings.save();
   stats = new Stats(path.join(dir, 'stats.json'));
@@ -1380,6 +1400,7 @@ app.whenReady().then(() => {
   updater = createUpdater({ settings, onChange: onUpdateChange, log: (m) => console.error('[update]', m) });
   createWindow();
   createTray();
+  if (MAC && (await offerMoveToApplications() || quitting)) return;
   setTimeout(announceUpdated, 10000); // after an update the installer has only just finished; let things settle
   if (settings.get('checkUpdates')) updater.start();
   startHook();
