@@ -172,19 +172,13 @@ jobs:
 
       - name: Remove the macOS signing identity
         if: always()
+        timeout-minutes: 1
         shell: bash
         run: |
           set -euo pipefail
           keychain="$RUNNER_TEMP/pawdesk-signing.keychain-db"
-          certificate="$RUNNER_TEMP/pawdesk-signing.cer"
+          rm -f "$RUNNER_TEMP/pawdesk-signing.p12" "$RUNNER_TEMP/pawdesk-signing.cer"
           if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
-          if [[ -s "$certificate" ]]; then
-            sudo security remove-trusted-cert -d "$certificate" || true
-            if [[ -n "${PAWDESK_SIGN_ID:-}" ]]; then
-              sudo security delete-certificate -Z "$PAWDESK_SIGN_ID" /Library/Keychains/System.keychain || true
-            fi
-          fi
-          rm -f "$certificate"
 
       - uses: actions/upload-artifact@v7
         with:
