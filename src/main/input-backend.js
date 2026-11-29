@@ -180,11 +180,11 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
   }
 
   function waitForAccessibility() {
-    const { systemPreferences } = require('electron');
-    if (systemPreferences.isTrustedAccessibilityClient(false)) return false;
+    const { accessibility } = require('./permissions-mac');
+    if (accessibility()) return false;
     if (!accessibilityPrompted) {
       accessibilityPrompted = true;
-      if (systemPreferences.isTrustedAccessibilityClient(true)) return false;
+      if (accessibility(true)) return false;
     }
     clearInterval(watchdog);
     watchdog = null;
