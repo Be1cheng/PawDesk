@@ -58,20 +58,21 @@ jobs:
           fi
           rm -f "$archive"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain"
+          security list-keychains -d user -s "$keychain" /Library/Keychains/System.keychain
+          security default-keychain -d user -s "$keychain"
           security find-certificate -c 'PawDesk Self-Signed' -p "$keychain" > "$certificate"
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$certificate"
 
-          identity="$(security find-identity -v -p codesigning | awk '/"PawDesk Self-Signed"$/ { print $2 }')"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"PawDesk Self-Signed"$/ { print $2 }')"
           if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
             echo 'Expected one valid PawDesk Self-Signed identity.' >&2
             exit 1
           fi
           echo "::add-mask::$identity"
           cp /usr/bin/true "$probe"
-          codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none "$probe"
-          codesign --verify --strict "$probe"
-          printf 'PAWDESK_SIGN_ID=%s\nPAWDESK_SIGN_KEYCHAIN=%s\n' "$identity" "$keychain" >> "$GITHUB_ENV"
+          codesign --force --sign 'PawDesk Self-Signed' --timestamp=none "$probe"
+          codesign --verify --strict -R="certificate leaf = H\"$identity\"" "$probe"
+          printf 'PAWDESK_SIGN_ID=%s\n' "$identity" >> "$GITHUB_ENV"
 
       - run: npm run dist:mac
 
