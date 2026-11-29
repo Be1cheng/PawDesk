@@ -360,7 +360,14 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
     }
   }
 
-  return { setWanted, ctrlIsDown };
+  function retryAccessibility() {
+    if (!accessibilityTimer) return;
+    clearTimeout(accessibilityTimer);
+    accessibilityTimer = null;
+    start();
+  }
+
+  return MAC ? { setWanted, ctrlIsDown, retryAccessibility } : { setWanted, ctrlIsDown };
 }
 
 module.exports = { createInputBackend, inputNow };

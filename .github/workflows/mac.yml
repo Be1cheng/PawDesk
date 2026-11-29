@@ -104,7 +104,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/snap"
           PAWDESK_PROFILE="$RUNNER_TEMP/p" PAWDESK_DEMO=1 \
             PAWDESK_SNAP="$RUNNER_TEMP/snap" PAWDESK_SNAP_N=12 \
-            PAWDESK_MENU_SNAP="$RUNNER_TEMP/menu.png" npx --no-install electron . \
+            PAWDESK_MENU_SNAP="$RUNNER_TEMP/menu.png" PAWDESK_SETUP_SNAP="$RUNNER_TEMP/setup.png" \
+            npx --no-install electron . \
             >"$RUNNER_TEMP/unpackaged.stdout" 2>"$log" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -117,7 +118,7 @@ jobs:
           kill "$pid"
           wait "$pid" || true
           trap - EXIT
-          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable' "$log"; then
+          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable|Input Monitoring unavailable' "$log"; then
             tail -40 "$log"
             exit 1
           fi
@@ -128,9 +129,12 @@ jobs:
           if (( ${#snapshots[@]} < 8 )) || [[ ! -s "$RUNNER_TEMP/menu.png" ]]; then
             echo "::warning::Only ${#snapshots[@]} pet snapshots; menu snapshot present: $([[ -s "$RUNNER_TEMP/menu.png" ]] && echo yes || echo no)"
           fi
+          if [[ ! -s "$RUNNER_TEMP/setup.png" ]]; then
+            echo '::warning::Permission setup screenshot was not captured.'
+          fi
           screenshot_dir="$RUNNER_TEMP/pawdesk-screenshots"
           mkdir -p "$screenshot_dir"
-          for frame in "${snapshots[@]}" "$RUNNER_TEMP/menu.png"; do
+          for frame in "${snapshots[@]}" "$RUNNER_TEMP/menu.png" "$RUNNER_TEMP/setup.png"; do
             [[ -s "$frame" ]] || continue
             name="$(basename "$frame" .png)"
             sips -s format jpeg "$frame" --out "$screenshot_dir/$name.jpg" >/dev/null

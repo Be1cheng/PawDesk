@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'" />
+  <title></title>
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <main class="setup-card" aria-labelledby="setup-title" hidden>
+    <header class="setup-header">
+      <img src="../../assets/icon.png" width="42" height="42" alt="" />
+      <h1 id="setup-title" data-i18n="setupTitle"></h1>
+      <button class="close" type="button" data-action="close">×</button>
+    </header>
+    <div class="setup-body">
+      <p id="setup-intro" data-i18n="setupIntro"></p>
+      <section class="permission" aria-labelledby="accessibility">
+        <div>
+          <h2 id="accessibility" data-i18n="setupAccessibility"></h2>
+          <span id="accessibility-status" class="chip" role="status"></span>
+        </div>
+        <button type="button" data-action="Privacy_Accessibility" data-i18n="setupOpenSettings"></button>
+      </section>
+      <section id="monitoring" class="permission" aria-labelledby="input-monitoring" hidden>
+        <div>
+          <h2 id="input-monitoring" data-i18n="setupInputMonitoring"></h2>
+          <span class="chip" data-i18n="setupDisabled"></span>
+        </div>
+        <button type="button" data-action="Privacy_ListenEvent" data-i18n="setupOpenSettings"></button>
+      </section>
+      <p class="help">
+        <span data-i18n="setupHelp"></span>
+        <button class="guide" type="button" data-action="install-guide" data-i18n="setupInstallGuide"></button>
+      </p>
+    </div>
+  </main>
+  <script src="../shared/i18n.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>

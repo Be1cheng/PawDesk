@@ -5,6 +5,15 @@ const ON = ['cursor', 'input', 'private-input', 'settings', 'act', 'held', 'feed
 const SEND = ['set-ignore', 'pointer-released', 'drag-start', 'scale-step', 'context-menu', 'menu-ready', 'menu-setting', 'menu-action', 'tray-ready', 'tray-action', 'menu-update', 'update-apply'];
 const INVOKE = ['drag-end', 'get-stats', 'get-settings'];
 
+if (process.platform === 'darwin') {
+  ON.push('setup-state');
+  SEND.push('setup-action', 'setup-size');
+  window.addEventListener('DOMContentLoaded', () => {
+    const permissions = document.getElementById('mac-permissions');
+    if (permissions) permissions.hidden = false;
+  }, { once: true });
+}
+
 for (const event of ['dragover', 'drop']) window.addEventListener(event, e => e.preventDefault(), true);
 
 contextBridge.exposeInMainWorld('paw', {

@@ -23,6 +23,8 @@ const BASE_H = 396;
 const MENU_W = 276;
 const MENU_H = 900;
 const TRAY_W = 204;
+const SETUP_W = 340;
+const MAC_INSTALL_GUIDE = 'https://github.com/Be1cheng/PawDesk/blob/main/docs/INSTALL_MAC.md';
 const MENU_TOGGLES = [
   'showKeycaps', 'showMouse', 'popMode', 'soundMeow', 'soundKeys',
   'reminders', 'alwaysOnTop', 'paused', 'checkUpdates',
@@ -67,6 +69,7 @@ let menuOpenedAt = 0;
 let menuDestroyTimer = null;
 let tray = null;
 let trayWin = null;
+let setupWin = null;
 let trayOpenedAt = 0;
 let trayDestroyTimer = null;
 let trayAnchor = null;
@@ -1177,6 +1180,11 @@ function placeTrayMenu(height) {
 }
 
 function trayAction(action) {
+  if (MAC && action === 'permissions') {
+    closeTrayMenu();
+    openSetupWindow();
+    return;
+  }
   const wake = () => { if (!win?.isVisible()) toggleVisible(true); };
   const actions = {
     show: () => toggleVisible(),
@@ -1195,6 +1203,67 @@ function trayAction(action) {
   if (!Object.hasOwn(actions, action)) return;
   closeTrayMenu();
   actions[action]();
+}
+
+function openSetupWindow(capturePath) {
+  if (!MAC || quitting) return;
+  if (setupWin && !setupWin.isDestroyed()) {
+    if (setupWin.isVisible()) setupWin.focus();
+    return;
+  }
+
+  const permissions = require('./permissions-mac');
+  const panel = new BrowserWindow({
+    width: SETUP_W, height: 410, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    resizable: false, maximizable: false, fullscreenable: false, hasShadow: false, title: 'PawDesk',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false,
+      sandbox: true, spellcheck: false, devTools: DEV,
+    },
+  });
+  setupWin = panel;
+  panel.setMenu(null);
+  let previousAccess = permissions.accessibility();
+  let pollTimer, closeTimer, captureTimer, previousState;
+
+  function refresh() {
+    const accessibility = permissions.accessibility();
+    const monitoring = permissions.inputMonitoring();
+    const lang = settings.get('lang');
+    if (!previousAccess && accessibility) {
+      inputBackend?.retryAccessibility();
+      greet();
+      closeTimer = setTimeout(() => panel.close(), 2500);
+    } else if (!accessibility) {
+      clearTimeout(closeTimer);
+    }
+    previousAccess = accessibility;
+    if (previousState?.accessibility === accessibility && previousState.monitoring === monitoring && previousState.lang === lang) return;
+    previousState = { accessibility, monitoring, lang };
+    panel.webContents.send('setup-state', previousState);
+  }
+
+  panel.once('show', () => {
+    pollTimer = setInterval(refresh, 1500);
+    if (capturePath) captureTimer = setTimeout(async () => {
+      try {
+        const frame = await panel.webContents.capturePage();
+        if (!frame.isEmpty()) require('node:fs').writeFileSync(capturePath, frame.toPNG());
+      } catch (err) { console.error('[setup] capture:', err.message); }
+    }, 1200);
+  });
+  panel.once('closed', () => {
+    clearInterval(pollTimer);
+    clearTimeout(closeTimer);
+    clearTimeout(captureTimer);
+    if (setupWin === panel) setupWin = null;
+  });
+  loadPage(panel, 'setup.html').then(() => {
+    if (!panel.isDestroyed()) refresh();
+  }).catch(err => {
+    console.error('[setup]', err.message);
+    if (!panel.isDestroyed()) panel.destroy();
+  });
 }
 
 function setMenuSetting({ key, value, preview }) {
@@ -1327,6 +1396,25 @@ function setupIpc() {
   const fromTray = e => fromWindow(e, trayWin);
   ipcMain.on('tray-ready', (e, height) => { if (fromTray(e) && Number.isFinite(height)) placeTrayMenu(height); });
   ipcMain.on('tray-action', (e, action) => { if (fromTray(e) && typeof action === 'string') trayAction(action); });
+  if (MAC) {
+    ipcMain.on('setup-size', (e, height) => {
+      if (!fromWindow(e, setupWin) || !Number.isFinite(height)) return;
+      const { workArea } = screen.getDisplayMatching(setupWin.getBounds());
+      setupWin.setContentSize(SETUP_W, Math.min(Math.max(180, Math.ceil(height)), workArea.height));
+      if (!setupWin.isVisible()) {
+        setupWin.center();
+        setupWin.show();
+      }
+    });
+    ipcMain.on('setup-action', (e, action) => {
+      if (!fromWindow(e, setupWin)) return;
+      if (action === 'close') setupWin.close();
+      else if (action === 'install-guide') shell.openExternal(MAC_INSTALL_GUIDE).catch(err => console.error('[setup]', err.message));
+      else if (action === 'Privacy_Accessibility' || action === 'Privacy_ListenEvent') {
+        require('./permissions-mac').open(action).catch(err => console.error('[setup]', err.message));
+      }
+    });
+  }
   ipcMain.handle('get-stats', (e) => {
     if (fromMenu(e)) {
       const { keys, clicks } = stats.today();
@@ -1403,6 +1491,10 @@ app.whenReady().then(async () => {
   if (MAC && (await offerMoveToApplications() || quitting)) return;
   setTimeout(announceUpdated, 10000); // after an update the installer has only just finished; let things settle
   if (settings.get('checkUpdates')) updater.start();
+  if (MAC) {
+    const captureSetup = !app.isPackaged && process.env.PAWDESK_SETUP_SNAP;
+    if (captureSetup || !require('./permissions-mac').accessibility()) openSetupWindow(captureSetup);
+  }
   startHook();
   visibilityShortcutRegistered = globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
   if (MAC) rebuildMenus();
