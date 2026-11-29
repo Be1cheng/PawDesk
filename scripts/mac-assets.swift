@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -34,6 +35,10 @@ func writePNG(_ source: CGImage, width: Int, height: Int, to url: URL, template:
         context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
         context.fill(bounds)
     }
+    try savePNG(context, to: url)
+}
+
+func savePNG(_ context: CGContext, to url: URL) throws {
     guard let image = context.makeImage(),
           let output = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
         throw ArtworkError.writeFailed(url)
@@ -72,3 +77,44 @@ func writeAppIcon() throws {
 }
 
 try writeAppIcon()
+
+func writeDmgBackground(scale: Int, to url: URL) throws {
+    let width = 540
+    let height = 380
+    guard let context = CGContext(data: nil, width: width * scale, height: height * scale, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        throw ArtworkError.renderFailed(url)
+    }
+    context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    context.setFillColor(red: 1, green: 0.967, blue: 0.928, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+    context.setStrokeColor(red: 0.78, green: 0.43, blue: 0.56, alpha: 1)
+    context.setLineWidth(3.5)
+    context.setLineCap(.round)
+    context.setLineJoin(.round)
+    context.move(to: CGPoint(x: 216, y: 200))
+    context.addLine(to: CGPoint(x: 322, y: 200))
+    context.move(to: CGPoint(x: 308, y: 213))
+    context.addLine(to: CGPoint(x: 322, y: 200))
+    context.addLine(to: CGPoint(x: 308, y: 187))
+    context.strokePath()
+
+    let attributes: [NSAttributedString.Key: Any] = [
+        NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("HelveticaNeue-Medium" as CFString, 13, nil),
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0.39, green: 0.24, blue: 0.22, alpha: 1),
+    ]
+    let caption = NSAttributedString(string: "首次打开请看 安装说明 · First launch: see the install guide", attributes: attributes)
+    let line = CTLineCreateWithAttributedString(caption as CFAttributedString)
+    let lineWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
+    context.textMatrix = .identity
+    context.textPosition = CGPoint(x: (Double(width) - lineWidth) / 2, y: 35)
+    CTLineDraw(line, context)
+    try savePNG(context, to: url)
+}
+
+for scale in 1...2 {
+    let suffix = scale == 2 ? "@2x" : ""
+    try writeDmgBackground(scale: scale, to: assets.appendingPathComponent("dmg-background\(suffix).png"))
+}
