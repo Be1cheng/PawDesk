@@ -42,6 +42,8 @@ macOS 会提示「Apple 无法验证"PawDesk"是否包含可能危害 Mac 安全
 
 ## 4. 允许小猫跟着你打字
 
+从 1.5.0 起，还没授权时 PawDesk 会打开一个「让小猫跟着你打字」的小窗口，列出需要的权限和状态，点「去打开」就能直接跳到对应的设置页；授权后窗口会自己关掉。以后也能从菜单栏菜单的「权限设置」再打开它。下面是具体步骤：
+
 小猫要读到按键才能跟着你打字，这需要你在系统里授权。PawDesk 只记录按键次数，从不保存你按了哪些键，也不联网（除非你自己打开更新检查）。
 
 1. 第一次打开时，系统会弹出「"PawDesk"想使用辅助功能控制这台电脑」，点「打开系统设置」。
@@ -52,7 +54,9 @@ macOS 会提示「Apple 无法验证"PawDesk"是否包含可能危害 Mac 安全
 
 ## 5. 更新到新版本之后
 
-每个新版本对 macOS 来说都像一个新程序，之前的授权可能会失效：系统设置里的开关看起来还开着，但小猫不再跟着打字。这时：
+从 1.5.0 起，PawDesk 每个版本都用同一个签名，更新后授权会保留，一般不用再做什么。
+
+从 1.4.0 升级到 1.5.0 或更新的版本时，签名方式变了，需要**最后再授权一次**；或者以后遇到系统设置里的开关看起来开着、小猫却不跟着打字的情况，这样处理：
 
 1. 打开「系统设置 → 隐私与安全性 → 辅助功能」（以及「输入监控」，如果之前开过）。
 2. 选中 PawDesk，点下面的「−」把它删掉。
@@ -117,6 +121,8 @@ You only do this once.
 
 ## 4. Let the kitten type along
 
+From 1.5.0 on, when access is missing PawDesk opens a small "Let the kitten type along" window that lists what it needs and the current status; **Open Settings** jumps straight to the right page, and the window closes itself once you allow it. You can reopen it from **Permissions** in the menu bar menu. The steps in detail:
+
 The kitten needs to see your key presses. PawDesk only counts presses, never stores which keys you pressed, and stays offline unless you turn on update checks.
 
 1. On first launch macOS asks to let "PawDesk" control this computer using accessibility features; click **Open System Settings**.
@@ -127,7 +133,9 @@ The kitten needs to see your key presses. PawDesk only counts presses, never sto
 
 ## 5. After updating to a new version
 
-macOS treats each new version like a new app, so the old permission may stop working: the switch still looks on, but the kitten no longer types along. Then:
+From 1.5.0 on every version is signed with the same identity, so the permission survives updates and usually nothing is needed.
+
+When you update from 1.4.0 to 1.5.0 or later, the signature changes and you need to **allow PawDesk one last time**; the same steps help whenever the switch looks on but the kitten does not type along:
 
 1. Open **Privacy & Security → Accessibility** (and Input Monitoring if you turned it on).
 2. Select PawDesk and click **−** to remove it.
