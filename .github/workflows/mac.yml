@@ -1,0 +1,127 @@
+name: macOS
+
+on:
+  push:
+    branches: [mac]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check.js
+      - run: npm run dist:mac
+
+      - name: Verify macOS bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          for arch in arm64 x64; do
+            bundle="dist/mac-$arch/PawDesk.app"
+            if [[ "$arch" == x64 && ! -d "$bundle" ]]; then
+              bundle="dist/mac/PawDesk.app"
+            fi
+            cpu="$arch"
+            if [[ "$arch" == x64 ]]; then cpu=x86_64; fi
+            lipo -verify_arch "$cpu" "$bundle/Contents/MacOS/PawDesk"
+            codesign --verify --deep --strict "$bundle"
+            unpacked="$bundle/Contents/Resources/app.asar.unpacked/node_modules"
+            test -f "$unpacked/uiohook-napi/prebuilds/darwin-$arch/uiohook-napi.node"
+            test -d "$unpacked/@koromix/koffi-darwin-$arch"
+            test -s "dist/PawDesk-$version-mac-$arch.dmg"
+            test -s "dist/PawDesk-$version-mac-$arch.zip"
+          done
+          test -s dist/latest-mac.yml
+
+      - name: Smoke test the unpackaged app
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/unpackaged.stderr"
+          PAWDESK_PROFILE="$RUNNER_TEMP/p" PAWDESK_DEMO=1 \
+            PAWDESK_SNAP="$RUNNER_TEMP/snap" PAWDESK_SNAP_N=12 \
+            PAWDESK_MENU_SNAP="$RUNNER_TEMP/menu.png" npx --no-install electron . \
+            >"$RUNNER_TEMP/unpackaged.stdout" 2>"$log" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 25
+          if ! kill -0 "$pid" 2>/dev/null; then
+            tail -40 "$log"
+            echo 'The unpackaged app exited early.' >&2
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
+          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable' "$log"; then
+            tail -40 "$log"
+            exit 1
+          fi
+
+          shopt -s nullglob
+          snapshots=("$RUNNER_TEMP/snap"/snap*.png)
+          if (( ${#snapshots[@]} != 12 )) || [[ ! -s "$RUNNER_TEMP/menu.png" ]]; then
+            tail -40 "$log"
+            echo 'Expected 12 pet snapshots and a menu snapshot.' >&2
+            exit 1
+          fi
+          screenshot_dir="$RUNNER_TEMP/pawdesk-screenshots"
+          mkdir -p "$screenshot_dir"
+          for frame in "${snapshots[@]}" "$RUNNER_TEMP/menu.png"; do
+            name="$(basename "$frame" .png)"
+            sips -s format jpeg "$frame" --out "$screenshot_dir/$name.jpg" >/dev/null
+          done
+
+      - name: Smoke test the packaged arm64 app
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/packaged.stderr"
+          dist/mac-arm64/PawDesk.app/Contents/MacOS/PawDesk \
+            >"$RUNNER_TEMP/packaged.stdout" 2>"$log" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 10
+          if ! kill -0 "$pid" 2>/dev/null; then
+            tail -40 "$log"
+            echo 'The packaged app exited early.' >&2
+            exit 1
+          fi
+          if grep -Eq 'Uncaught|TypeError|ReferenceError|Secure Event Input unavailable' "$log"; then
+            tail -40 "$log"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pawdesk-macos
+          path: |
+            dist/PawDesk-*-mac-*.dmg
+            dist/PawDesk-*-mac-*.zip
+            dist/latest-mac.yml
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pawdesk-macos-screenshots
+          path: ${{ runner.temp }}/pawdesk-screenshots/*.jpg
+          if-no-files-found: error
+          retention-days: 7

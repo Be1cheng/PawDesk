@@ -18,7 +18,7 @@ function createUpdater({ settings, onChange, log = () => {} }) {
   const state = {
     status: 'idle', // idle | checking | latest | offline | available | downloading | ready | unsupported
     version: null, percent: 0, current: app.getVersion(),
-    portable: !!process.env.PORTABLE_EXECUTABLE_DIR, // set by the portable launcher
+    portable: process.platform === 'darwin' || !!process.env.PORTABLE_EXECUTABLE_DIR, // open the release page for Mac and portable Windows builds
   };
   const automatic = () => settings.get('checkUpdates') === true;
   let checkTimer = null;

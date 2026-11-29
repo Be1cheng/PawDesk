@@ -1,7 +1,8 @@
 /* PawDesk - gate key names before they leave the main process. */
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
-const { createFocusReader, sameFocus } = require('./privacy-worker');
+const { createFocusReader, sameFocus } = process.platform === 'win32' ? require('./privacy-worker') : {};
+const MAC = process.platform === 'darwin';
 
 const TYPING = /^(?:[A-Z0-9]|Numpad(?:\d|Decimal|Divide|Multiply|Add|Subtract)|Space|Backspace|Delete|Semicolon|Equal|Comma|Minus|Period|Slash|Backquote|BracketLeft|BracketRight|Backslash|Quote)$/;
 const NATIVE_FRESH = 10000; // a native edit can still be switched to password style; recheck now and then
@@ -33,6 +34,7 @@ function nativePasswordReader() {
 
 function createInputPrivacy(onChange, log, canCheck = () => true) {
   let automatic = false, manual = false, closed = false, on = false;
+  let secureInput;
   let readFocus, readPassword, focus, worker, pending, watchdog, checkTimer, coverTimer;
   let epoch = 0, serial = 0, checkAt = 0, freshUntil = 0, holdUntil = 0, lastKey = -Infinity;
   let verdict = 'pending', confirming = false, wanted, nontextFresh = SHARED_FRESH;
@@ -230,6 +232,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
   }
   function proactive(trigger) {
     if (closed) return;
+    if (MAC) { secureInput?.check(); return; }
     invalidate();
     if (!automatic || manual || !canCheck()) return;
     wanted = { trigger, at: performance.now() };
@@ -283,6 +286,21 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
   }
   function configure(auto, always) {
     if (closed) return;
+    if (MAC) {
+      manual = always;
+      if (!auto || always) { secureInput?.stop(); return; }
+      if (secureInput === undefined) {
+        try {
+          const { createSecureInputMonitor } = require('./secure-input-mac');
+          secureInput = createSecureInputMonitor(publish, canCheck);
+        } catch (err) {
+          console.error('[privacy] Secure Event Input unavailable:', err.message);
+          secureInput = null;
+        }
+      }
+      secureInput?.start();
+      return;
+    }
     automatic = auto && process.platform === 'win32';
     manual = always;
     invalidate();
@@ -295,6 +313,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
     }
   }
   function reset() {
+    if (MAC) secureInput?.reset();
     invalidate();
     focus = lastResult = null;
     clearCover();
@@ -303,6 +322,7 @@ function createInputPrivacy(onChange, log, canCheck = () => true) {
   }
   function close() {
     closed = true;
+    if (MAC) secureInput?.stop();
     reset();
     retire();
   }

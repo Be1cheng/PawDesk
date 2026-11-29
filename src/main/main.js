@@ -7,15 +7,17 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, globalShortcut, nativeI
 const { existsSync, realpathSync, statSync } = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
-const { createInputBackend } = require('./input-backend');
+const { createInputBackend, inputNow } = require('./input-backend');
 const { createInputPrivacy } = require('./input-privacy');
-const { inputNow, systemDll } = require('./rawinput-control');
+const { systemDll } = process.platform === 'win32' ? require('./rawinput-control') : {};
 const { keyNames, LEFT_CTRL, RIGHT_CTRL } = require('./input-keys');
 const { JsonStore, Stats, DEFAULT_SETTINGS, MIN_SCALE, MAX_SCALE, normalizeSettings, normalizeOpacity, normalizePeekStyle } = require('./store');
 const { createUpdater, newer } = require('./updater');
 const I18N = require('../shared/i18n');
 
 const APP_ID = 'io.github.be1cheng.pawdesk';
+const MAC = process.platform === 'darwin';
+const PET_TOP_LEVEL = MAC ? 'floating' : 'screen-saver';
 const BASE_W = 420;
 const BASE_H = 396;
 const MENU_W = 276;
@@ -114,7 +116,8 @@ const inputPrivacy = createInputPrivacy(on => {
   if (privacyReady) send('private-input', { on });
 }, !app.isPackaged && process.env.PAWDESK_PRIVACY_LOG === '1'
   ? (reason, trigger, ms) => console.log('[privacy]', trigger, reason, ms + ' ms') : null,
-  () => hookRunning && win?.isVisible() && !settings.get('paused'));
+  () => (process.platform === 'darwin' ? !quitting && !powerBlocks.size : hookRunning) &&
+    win?.isVisible() && !settings.get('paused'));
 
 /* ---------------------------------------------------------------- window */
 
@@ -199,8 +202,12 @@ function createWindow() {
   cacheWindowBounds();
   win.on('move', cacheWindowBounds);
   win.on('resize', cacheWindowBounds);
-  if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, PET_TOP_LEVEL);
+  if (MAC && app.isPackaged) {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  } else {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   setIgnore(true);
   win.webContents.on('did-start-loading', () => { privacyReady = false; });
   loadPage(win, 'index.html');
@@ -276,7 +283,7 @@ function setIgnore(ignore, propActive = false) {
 function rearmPetWindow() {
   // Windows can drop click-through forwarding and the topmost level after hide/show or sleep.
   ignoring = null; setIgnore(true);
-  if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, 'screen-saver');
+  if (settings.get('alwaysOnTop')) win.setAlwaysOnTop(true, PET_TOP_LEVEL);
 }
 
 function setScale(next, preview = false) {
@@ -333,6 +340,7 @@ function startCursorPoll() {
   stopCursorPoll();
   lastCursor = null; // refresh hover after showing
   lastScreenCursor = null;
+  if (process.platform === 'darwin') inputPrivacy.proactive('show');
   pollCursor();
 }
 
@@ -477,6 +485,11 @@ function exePath() {
 const sourceLoginArgs = () => (app.isPackaged ? [] : [path.resolve(process.argv[1] || '.')]);
 const loginArgs = () => [...sourceLoginArgs(), '--startup'];
 function setAutoStart(openAtLogin) {
+  if (MAC) {
+    app.setLoginItemSettings({ openAtLogin });
+    autoStart = app.getLoginItemSettings().openAtLogin;
+    return;
+  }
   app.setLoginItemSettings({ openAtLogin, path: exePath(), args: loginArgs() });
   autoStart = openAtLogin;
 }
@@ -504,7 +517,8 @@ let pressedPet = false;
 function trackButton(button, down, event) {
   if (!Number.isInteger(button) || button < 1 || button > 5) return false;
   let check = false;
-  if (button === 1 && hookRunning && settings.get('privacyMode') === 'smart') {
+  if (process.platform === 'darwin') check = !down;
+  else if (button === 1 && hookRunning && settings.get('privacyMode') === 'smart') {
     let overPet = !!drag;
     if (!overPet && winBounds && ignoring !== true) {
       const p = hookPoint(event), b = winBounds;
@@ -552,7 +566,10 @@ function reportHookFailure(err) {
 
 function syncHook() { // listen only while the pet is visible and not paused
   const want = !quitting && !powerBlocks.size && settings.get('visible') !== false && !settings.get('paused');
-  if (want) return inputBackend?.setWanted(true);
+  if (want) {
+    if (process.platform === 'darwin') inputPrivacy.proactive('resume');
+    return inputBackend?.setWanted(true);
+  }
   const wasRunning = hookRunning;
   const stopped = stopHook();
   held.clear();
@@ -779,7 +796,7 @@ function setHoverFade(mode) {
 
 function toggleSetting(key) {
   settings.set(key, !settings.get(key));
-  if (key === 'alwaysOnTop' && win) win.setAlwaysOnTop(settings.get(key), 'screen-saver');
+  if (key === 'alwaysOnTop' && win) win.setAlwaysOnTop(settings.get(key), PET_TOP_LEVEL);
   if (key === 'lockThrough') {
     ignoring = null; setIgnore(true);
     if (settings.get(key) && !settings.get('lockHintShown') && tray && process.platform === 'win32') {
@@ -799,6 +816,7 @@ function rebuildMenus() {
   if (!tray) return;
   const t = stats.today(), s = S();
   const lines = [s.appName];
+  if (MAC && visibilityShortcutRegistered) lines.push(`${win?.isVisible() ? s.trayHide : s.trayShow} · ⌘⌥P`);
   if (inputElevated) lines.push(s.trayInputElevated);
   lines.push(s.todayLine(t.keys, t.clicks));
   if (settings.get('paused')) lines.push(s.trayPaused);
@@ -829,10 +847,14 @@ function iconImage() {
 
 function createTray() {
   // tray.png is 16px with @1.5x / @2x siblings, so the icon stays crisp on high-DPI screens
-  const small = nativeImage.createFromPath(path.join(__dirname, '..', '..', 'assets', 'tray.png'));
+  const dir = path.join(__dirname, '..', '..', 'assets');
+  let small = nativeImage.createFromPath(path.join(dir, MAC ? 'trayTemplate.png' : 'tray.png'));
+  if (MAC && small.isEmpty()) small = nativeImage.createFromPath(path.join(dir, 'tray.png'));
   const img = small.isEmpty() ? iconImage().resize({ width: 16, height: 16, quality: 'best' }) : small;
+  if (MAC) img.setTemplateImage(true);
   tray = new Tray(img);
-  tray.on('click', () => { closeTrayMenu(); toggleVisible(); });
+  if (MAC) tray.on('click', openTrayMenu);
+  else tray.on('click', () => { closeTrayMenu(); toggleVisible(); });
   tray.on('right-click', openTrayMenu);
   tray.on('balloon-closed', () => { balloonUrl = null; });
   tray.on('balloon-click', () => {
@@ -1059,7 +1081,7 @@ function trayState() {
     lang: settings.get('lang'), today: stats.today(), visible: !!win?.isVisible(),
     paused: !!settings.get('paused'), lockThrough: !!settings.get('lockThrough'),
     hoverFade: settings.get('hoverFade') !== 'off',
-    visibilityShortcutRegistered,
+    visibilityShortcutRegistered: !MAC && visibilityShortcutRegistered,
     update: updater ? { ...updater.state } : null,
   };
 }
@@ -1076,7 +1098,10 @@ function closeTrayMenu() {
 function openTrayMenu() {
   trayOpenedAt = Date.now();
   clearTimeout(trayDestroyTimer); trayDestroyTimer = null;
-  trayAnchor = screen.getCursorScreenPoint();
+  const iconBounds = MAC ? tray?.getBounds() : null;
+  trayAnchor = iconBounds?.width ? {
+    x: Math.round(iconBounds.x + iconBounds.width / 2), y: iconBounds.y + iconBounds.height,
+  } : screen.getCursorScreenPoint();
   clearCtrl();
   if (trayWin && !trayWin.isDestroyed()) {
     if (!trayWin.webContents.isLoadingMainFrame()) trayWin.webContents.send('tray-open', trayState());
@@ -1113,7 +1138,10 @@ function placeTrayMenu(height) {
   const { workArea } = anchor ? screen.getDisplayNearestPoint(anchor) : screen.getDisplayMatching(current);
   const h = Math.min(Math.max(80, Math.round(height)), workArea.height);
   let { x, y } = current;
-  if (anchor) {
+  if (anchor && MAC) {
+    x = Math.round(anchor.x - TRAY_W / 2);
+    y = anchor.y;
+  } else if (anchor) {
     // Open above the cursor when there's room, then keep the current position on refresh.
     x = anchor.x - TRAY_W + 14;
     y = anchor.y - h >= workArea.y ? anchor.y - h : anchor.y;
@@ -1333,7 +1361,7 @@ app.whenReady().then(() => {
   inputPrivacy.configure(settings.get('privacyMode') === 'smart', false);
   if (JSON.stringify(settings.data) !== JSON.stringify(raw)) settings.save();
   stats = new Stats(path.join(dir, 'stats.json'));
-  const loginItem = app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
+  const loginItem = MAC ? app.getLoginItemSettings() : app.getLoginItemSettings({ path: exePath(), args: loginArgs() });
   autoStart = loginItem.openAtLogin;
   if (!autoStart && process.platform === 'win32') {
     // Migrate the old registration without overriding Windows' startup approval setting.
@@ -1355,6 +1383,7 @@ app.whenReady().then(() => {
   if (settings.get('checkUpdates')) updater.start();
   startHook();
   visibilityShortcutRegistered = globalShortcut.register('CommandOrControl+Alt+P', () => toggleVisible());
+  if (MAC) rebuildMenus();
   if (process.argv.includes('--stats')) openStats();
   setInterval(reminderTick, 60 * 1000);
   setInterval(rebuildMenus, 60 * 1000); // refresh the "today" tooltip

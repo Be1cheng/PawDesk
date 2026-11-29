@@ -9,6 +9,10 @@
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
   const fx = new window.PawFX();
+  const shortcutModifier = navigator.platform.startsWith('Mac') ? 'Meta' : 'Ctrl';
+  const shortcutModifierRight = shortcutModifier + 'Right';
+  const otherShortcutModifier = shortcutModifier === 'Meta' ? 'Ctrl' : 'Meta';
+  const otherShortcutModifierRight = otherShortcutModifier + 'Right';
 
   let settings = { scale: 1, opacity: 1, hoverFade: 'fade', peekStyle: 'cozy', skin: 'siamese', kbTheme: 'latte', showKeycaps: true, privacy: false, showMouse: true, popMode: false, soundMeow: true, soundKeys: false, keySound: 'clicky', volume: 0.6, lang: 'zh' };
 
@@ -529,18 +533,18 @@
     // Only a held modifier (Shift / Ctrl / Alt / Win) makes a combo like "Ctrl+C". Two letters never do:
     // fast typing overlaps keys, and a slow or lost key-up must not glue the next letter on ("A+B").
     pruneHeld(t);
-    const hasCtrl = heldKeys.has('Ctrl') || heldKeys.has('CtrlRight');
-    const ctrlOnly = !privatePress && hasCtrl && !heldKeys.has('Alt') && !heldKeys.has('AltRight') &&
-      !heldKeys.has('Meta') && !heldKeys.has('MetaRight') && !heldKeys.has('Shift') && !heldKeys.has('ShiftRight');
+    const hasShortcutModifier = heldKeys.has(shortcutModifier) || heldKeys.has(shortcutModifierRight);
+    const shortcutOnly = !privatePress && hasShortcutModifier && !heldKeys.has('Alt') && !heldKeys.has('AltRight') &&
+      !heldKeys.has(otherShortcutModifier) && !heldKeys.has(otherShortcutModifierRight) && !heldKeys.has('Shift') && !heldKeys.has('ShiftRight');
     const isEnter = !privatePress && (rawName === 'Enter' || rawName === 'NumpadEnter');
     const isBksp = !privatePress && rawName === 'Backspace';
     const isSpace = !privatePress && rawName === 'Space';
     const isTab = !privatePress && rawName === 'Tab';
     const arrowDir = !privatePress ? ARROW_DIRS[rawName] || null : null;
-    const isCopy = ctrlOnly && rawName === 'C';
-    const isPaste = ctrlOnly && rawName === 'V';
-    const isUndo = ctrlOnly && rawName === 'Z';
-    const isSave = ctrlOnly && rawName === 'S';
+    const isCopy = shortcutOnly && rawName === 'C';
+    const isPaste = shortcutOnly && rawName === 'V';
+    const isUndo = shortcutOnly && rawName === 'Z';
+    const isSave = shortcutOnly && rawName === 'S';
     if (!isUndo && !KB.MODIFIER_NAMES[rawName]) undoStreak = 0;
     let bkspCount = 0;
     if (isBksp) {

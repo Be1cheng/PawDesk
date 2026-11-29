@@ -25,6 +25,8 @@
     "check": "node scripts/check.js",
     "dist": "electron-builder --win --x64 --publish never",
     "dist:dir": "electron-builder --win --x64 --dir",
+    "predist:mac": "bash scripts/prepare-mac.sh",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
     "postinstall": "node node_modules/electron/install.js",
     "sprites": "python scripts/build_sprites.py siamese"
   },
@@ -125,12 +127,28 @@
       "artifactName": "PawDesk-Portable-${version}.${ext}"
     },
     "mac": {
-      "icon": "assets/icon.png",
+      "icon": "assets/icon.icns",
+      "extendInfo": {
+        "LSUIElement": true
+      },
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "PawDesk-${version}-mac-${arch}.${ext}",
       "asarUnpack": [
-        "node_modules/uiohook-napi/prebuilds/darwin-${arch}/uiohook-napi.node"
+        "node_modules/uiohook-napi/prebuilds/darwin-${arch}/uiohook-napi.node",
+        "node_modules/@koromix/koffi-darwin-${arch}/**",
+        "node_modules/koffi/**"
       ],
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        }
       ],
       "category": "public.app-category.entertainment"
     },

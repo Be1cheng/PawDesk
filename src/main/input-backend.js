@@ -1,7 +1,11 @@
 /* PawDesk - global input sources and watchdog */
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
-const { systemDll, LAST_PACKET, REPORT_PACKET, WM_CHECK_INPUT, createSharedState, inputNow, postToWorker, stopWorker } = require('./rawinput-control');
+const MAC = process.platform === 'darwin';
+const {
+  systemDll, LAST_PACKET, REPORT_PACKET, WM_CHECK_INPUT, createSharedState,
+  inputNow = () => performance.now(), postToWorker, stopWorker,
+} = MAC ? {} : require('./rawinput-control');
 
 const WINDOWS = process.platform === 'win32';
 const RAW_SUPPORTED = WINDOWS && process.arch === 'x64';
@@ -63,6 +67,7 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
   let wanted = false, useRaw = RAW_SUPPORTED, source = null, closing = null;
   let state = 'off', watchdog = null, retry = null, retryStep = 0, logTimer = null;
   let rawFailures = 0, probeId = 0, retiring = false, elevationCheck, getKeyState, hookClock;
+  let accessibilityPrompted = false, accessibilityTimer = null;
   const counts = { kd: 0, ku: 0, md: 0, mu: 0, wh: 0 };
 
   function ctrlIsDown() {
@@ -174,8 +179,28 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
     markReady(current);
   }
 
+  function waitForAccessibility() {
+    const { systemPreferences } = require('electron');
+    if (systemPreferences.isTrustedAccessibilityClient(false)) return false;
+    if (!accessibilityPrompted) {
+      accessibilityPrompted = true;
+      if (systemPreferences.isTrustedAccessibilityClient(true)) return false;
+    }
+    clearInterval(watchdog);
+    watchdog = null;
+    accessibilityTimer = setTimeout(() => {
+      accessibilityTimer = null;
+      start();
+    }, 3000);
+    return true;
+  }
+
   function start() {
     if (!wanted || source || closing || (retiring && useRaw) || retry || state === 'failed') return;
+    if (MAC) {
+      if (accessibilityTimer || waitForAccessibility()) return;
+      watchdog ??= setInterval(checkHealth, 4000);
+    }
     setState('starting');
     if (useRaw) {
       try { startRaw(); return; }
@@ -315,7 +340,7 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
       useRaw = RAW_SUPPORTED;
       retryStep = 0;
       rawFailures = 0;
-      watchdog = setInterval(checkHealth, 4000);
+      if (!MAC) watchdog = setInterval(checkHealth, 4000);
       if (log) logTimer = setInterval(() => {
         log(`events kd=${counts.kd} ku=${counts.ku} md=${counts.md} mu=${counts.mu} wh=${counts.wh}`);
         for (const type of Object.keys(counts)) counts[type] = 0;
@@ -323,6 +348,11 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
       start();
     } else {
       clearInterval(watchdog);
+      if (MAC) {
+        clearTimeout(accessibilityTimer);
+        accessibilityTimer = null;
+        watchdog = null;
+      }
       clearInterval(logTimer);
       clearTimeout(retry); retry = null;
       setState('off');
@@ -333,4 +363,4 @@ function createInputBackend({ log, allowProbe = false, recentActivity, onInput, 
   return { setWanted, ctrlIsDown };
 }
 
-module.exports = { createInputBackend };
+module.exports = { createInputBackend, inputNow };
