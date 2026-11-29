@@ -261,7 +261,8 @@ function createWindow() {
     let n = 0;
     const iv = setInterval(async () => {
       if (!win || n >= Number(process.env.PAWDESK_SNAP_N || 40)) return clearInterval(iv);
-      const img = await win.webContents.capturePage();
+      let img;
+      try { img = await win.webContents.capturePage(); } catch (_) { return; } // a GPU hiccup: take the next frame instead
       fs.writeFileSync(path.join(process.env.PAWDESK_SNAP, `snap${String(n++).padStart(2, '0')}.png`), img.toPNG());
       if (statsWin && n === 6) fs.writeFileSync(path.join(process.env.PAWDESK_SNAP, 'stats.png'), (await statsWin.webContents.capturePage()).toPNG());
       if (n === 3 && process.argv.includes('--test-scale')) setScale(1.6);
